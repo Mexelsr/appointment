@@ -1,6 +1,6 @@
 # Online Appointment Booking System
 
-A full-stack web application built with **Java (Spring Boot)** on the backend and **HTML, CSS, and Vanilla JavaScript** on the frontend. Users can schedule appointments, view upcoming bookings in real time, and cancel existing slots with built-in validation against past dates and double-booking
+A full-stack web application built with **Java (Spring Boot)** on the backend and **HTML, CSS, and Vanilla JavaScript** on the frontend. Users can schedule appointments, view upcoming bookings in real time, and cancel existing slots with built-in validation against past dates and double-booking.
 
 ## Features
 
