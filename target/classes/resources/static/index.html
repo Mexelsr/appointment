@@ -3,71 +3,115 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Online Appointment Booking</title>
+    <title>Book Appointment</title>
     <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-    <div class="container">
-        <header class="page-header">
-            <h1>Online Appointment Booking</h1>
-            <p>Schedule a session and manage upcoming appointments in real time.</p>
-        </header>
-
+    <div class="app-wrapper">
         <div id="alertBox" class="alert hidden" role="alert"></div>
 
-        <section class="card">
-            <h2>Book an Appointment</h2>
-            <form id="bookingForm" class="booking-form">
-                <div class="form-grid">
-                    <div class="form-group">
-                        <label for="fullName">Full Name</label>
-                        <input type="text" id="fullName" name="fullName" placeholder="Jane Doe" required>
+        <main class="workspace-shell">
+            <form id="bookingForm" class="booking-main">
+                <div class="booking-body">
+                    <div class="workspace-header">
+                        <h1>Book Appointment</h1>
                     </div>
 
-                    <div class="form-group">
-                        <label for="email">Email Address</label>
-                        <input type="email" id="email" name="email" placeholder="jane@example.com" required>
+                    <div class="top-inputs-grid">
+                        <div class="field-group">
+                            <label for="fullName">Full Name<span class="req">*</span></label>
+                            <input type="text" id="fullName" name="fullName" placeholder="Jane Doe" required>
+                        </div>
+
+                        <div class="field-group">
+                            <label for="email">Email Address<span class="req">*</span></label>
+                            <input type="email" id="email" name="email" placeholder="jane@example.com" required>
+                        </div>
+
+                        <div class="field-group">
+                            <label for="serviceType">Service Type<span class="req">*</span></label>
+                            <select id="serviceType" name="serviceType" required>
+                                <option value="General Consultation" selected>General Consultation</option>
+                                <option value="Technical Support">Technical Support</option>
+                                <option value="Strategy & Planning">Strategy & Planning</option>
+                            </select>
+                        </div>
+
+                        <div class="field-group">
+                            <label for="appointmentDate">Date<span class="req">*</span></label>
+                            <input type="date" id="appointmentDate" name="appointmentDate" required>
+                        </div>
                     </div>
 
-                    <div class="form-group">
-                        <label for="serviceType">Service Type</label>
-                        <select id="serviceType" name="serviceType" required>
-                            <option value="" disabled selected>Select a service...</option>
-                            <option value="General Consultation">General Consultation</option>
-                            <option value="Technical Support">Technical Support</option>
-                            <option value="Strategy & Planning">Strategy & Planning</option>
-                        </select>
+                    <input type="hidden" id="timeSlot" name="timeSlot" required>
+
+                    <div class="slot-section">
+                        <h2 class="slot-section-title">Morning</h2>
+                        <div class="slot-cards-grid" id="morningSlots"></div>
                     </div>
 
-                    <div class="form-group">
-                        <label for="appointmentDate">Appointment Date</label>
-                        <input type="date" id="appointmentDate" name="appointmentDate" required>
-                    </div>
-
-                    <div class="form-group full-width">
-                        <label for="timeSlot">Available Time Slots</label>
-                        <select id="timeSlot" name="timeSlot" required>
-                            <option value="" disabled selected>Select a time slot...</option>
-                            <option value="9:00 AM">9:00 AM</option>
-                            <option value="10:00 AM">10:00 AM</option>
-                            <option value="11:00 AM">11:00 AM</option>
-                            <option value="12:00 PM">12:00 PM</option>
-                            <option value="1:00 PM">1:00 PM</option>
-                            <option value="2:00 PM">2:00 PM</option>
-                            <option value="3:00 PM">3:00 PM</option>
-                            <option value="4:00 PM">4:00 PM</option>
-                        </select>
+                    <div class="slot-section">
+                        <h2 class="slot-section-title">Afternoon</h2>
+                        <div class="slot-cards-grid" id="afternoonSlots"></div>
                     </div>
                 </div>
 
-                <button type="submit" class="btn-primary">Confirm Booking</button>
-            </form>
-        </section>
+                <div class="booking-footer">
+                    <div class="selection-summary">
+                        <div class="summary-item">
+                            <span class="summary-label">Selected Date</span>
+                            <span class="summary-value" id="summaryDate">—</span>
+                        </div>
+                        <div class="summary-item">
+                            <span class="summary-label">Time Slot</span>
+                            <span class="summary-value" id="summarySlot">Select a slot</span>
+                        </div>
+                        <div class="summary-item">
+                            <span class="summary-label">Service</span>
+                            <span class="summary-value" id="summaryService">General Consultation</span>
+                        </div>
+                    </div>
 
-        <section class="card">
-            <div class="table-header">
+                    <div class="footer-actions">
+                        <button type="button" id="resetBtn" class="btn-secondary">Cancel</button>
+                        <button type="submit" class="btn-primary">Book Now</button>
+                    </div>
+                </div>
+            </form>
+
+            <aside class="booking-sidebar">
+                <div class="promo-card">
+                    <div class="promo-icon">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <circle cx="12" cy="12" r="10"></circle>
+                            <polyline points="12 6 12 12 16 14"></polyline>
+                        </svg>
+                    </div>
+                    <h3>Avoid peak hours!</h3>
+                    <p>Morning slots between 9:00 AM and 11:00 AM typically offer the fastest session check-in.</p>
+                    <button type="button" id="pickMorningBtn" class="btn-soft-blue">Pick Morning Slot</button>
+                </div>
+
+                <div class="promo-card">
+                    <div class="promo-icon">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                            <line x1="16" y1="2" x2="16" y2="6"></line>
+                            <line x1="8" y1="2" x2="8" y2="6"></line>
+                            <line x1="3" y1="10" x2="21" y2="10"></line>
+                        </svg>
+                    </div>
+                    <h3>Real-Time Availability</h3>
+                    <p>Booked slots lock automatically to prevent double-booking. Manage active sessions below.</p>
+                    <button type="button" id="viewScheduleBtn" class="btn-soft-blue">View Scheduled</button>
+                </div>
+            </aside>
+        </main>
+
+        <section class="schedule-shell" id="scheduleSection">
+            <div class="schedule-header">
                 <h2>Scheduled Appointments</h2>
-                <span id="appointmentCount" class="badge">0 Scheduled</span>
+                <span id="appointmentCount" class="count-pill">0 Scheduled</span>
             </div>
 
             <div class="table-wrapper">
