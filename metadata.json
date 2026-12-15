@@ -1,0 +1,5 @@
+{
+  "name": "Online Appointment Booking",
+  "description": "Schedule a session and manage upcoming appointments in real time.",
+  "requestFramePermissions": []
+}

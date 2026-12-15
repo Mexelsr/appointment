@@ -1,0 +1,23 @@
+{
+  "name": "appointment-booking",
+  "version": "1.0.0",
+  "description": "Online Appointment Booking System",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch server.ts",
+    "build": "tsc",
+    "lint": "tsc --noEmit",
+    "start": "node server.ts"
+  },
+  "dependencies": {
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.12",
+    "@types/qrcode": "^1.5.6",
+    "cors": "^2.8.6",
+    "express": "^5.3.0",
+    "qrcode": "^1.5.4",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2"
+  }
+}

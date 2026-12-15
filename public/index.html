@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>STI College eLMS Faculty Consultation</title>
+    <meta name="description" content="Schedule faculty consultations with Microsoft Authenticator eLMS verification.">
+    <meta property="og:title" content="STI College eLMS Faculty Consultation">
+    <meta property="og:description" content="Schedule faculty consultations with Microsoft Authenticator eLMS verification.">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@500;600;700&family=Public+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <header class="topbar">
+        <div class="topbar-inner">
+            <a href="#bookingSection" class="brand-wordmark">
+                <img src="/assets/aistudio/image_8b96960d.png" alt="STI College Logo" class="brand-logo" width="36" height="36">
+                <span>STI eLMS Consultation</span>
+            </a>
+
+            <nav class="topbar-nav" aria-label="Primary navigation">
+                <a href="#verificationSection">eLMS Verify</a>
+                <a href="#facultySection">Teachers</a>
+                <a href="#scheduleSlotSection">Date &amp; Time</a>
+                <a href="#schedulesTableSection">Schedules</a>
+            </nav>
+
+            <div class="topbar-actions">
+                <button type="button" id="topResetBtn" class="btn-topbar">Reset Form</button>
+            </div>
+        </div>
+    </header>
+
+    <main class="page-shell">
+        <section class="hero-strip" id="bookingSection">
+            <div class="hero-text">
+                <h1>Faculty Consultation Booking</h1>
+                <p>Verify your STI eLMS account with Microsoft Authenticator one-time password, choose your teacher and consultation reason, then lock in an open schedule.</p>
+            </div>
+            <div class="hero-meta">
+                <span>STI College</span>
+                <span aria-hidden="true">·</span>
+                <span>Academic Year 2026</span>
+                <span aria-hidden="true">·</span>
+                <span id="headerAuthStatus" class="status-text status-pending">eLMS Unverified</span>
+            </div>
+        </section>
+
+        <div id="alertBox" class="alert hidden" role="status" aria-live="polite"></div>
+
+        <form id="bookingForm" class="booking-workspace" novalidate>
+            <div class="workspace-main">
+                <section class="panel-block" id="verificationSection">
+                    <div class="section-head">
+                        <div>
+                            <h2 class="section-title">01. Student Identity &amp; Microsoft Authenticator OTP</h2>
+                            <p class="section-subtitle">Enter your official STI eLMS email to verify using a 6-digit one-time password that refreshes every 30 seconds.</p>
+                        </div>
+                        <span id="authStateLabel" class="inline-status inline-status-neutral">Pending verification</span>
+                    </div>
+
+                    <div class="identity-grid">
+                        <div class="field-group">
+                            <label for="fullName">Full Name <span class="req">*</span></label>
+                            <input type="text" id="fullName" name="fullName" placeholder="Juan Dela Cruz" autocomplete="name" required>
+                        </div>
+
+                        <div class="field-group">
+                            <label for="email">STI eLMS Email <span class="req">*</span></label>
+                            <div class="email-action-row">
+                                <input type="email" id="email" name="email" placeholder="delacruz.12345@baliwag.sti.edu.ph" autocomplete="email" aria-describedby="emailError" required>
+                                <button type="button" id="setupAuthBtn" class="btn-sti-outline">Verify eLMS</button>
+                            </div>
+                            <p id="emailError" class="field-error hidden" role="alert"></p>
+                        </div>
+                    </div>
+
+                    <div id="authenticatorPanel" class="auth-panel hidden">
+                        <div class="auth-qr-column">
+                            <div class="qr-frame">
+                                <img id="authQrImage" src="" alt="Microsoft Authenticator QR code for STI eLMS verification" width="160" height="160">
+                            </div>
+                            <div class="manual-key-row">
+                                <span class="manual-key-label">Authenticator Key</span>
+                                <code id="authSecretCode" class="manual-key-value"></code>
+                                <button type="button" id="copySecretBtn" class="btn-text-action">Copy Key</button>
+                            </div>
+                        </div>
+
+                        <div class="auth-verify-column">
+                            <div class="otp-live-card">
+                                <div class="otp-live-head">
+                                    <span class="otp-live-title">Microsoft Authenticator One-Time Password</span>
+                                    <span id="otpCountdownText" class="otp-countdown mono-text">Refreshes in 30s</span>
+                                </div>
+                                <div class="otp-live-body">
+                                    <span id="liveOtpCode" class="otp-live-digits mono-text">------</span>
+                                    <button type="button" id="fillOtpBtn" class="btn-sti-outline">Use This Code</button>
+                                </div>
+                                <div class="otp-timer-track" aria-hidden="true">
+                                    <div id="otpTimerBar" class="otp-timer-fill"></div>
+                                </div>
+                            </div>
+
+                            <p class="otp-helper-text">
+                                Enter the 6-digit one-time password above (or from your Microsoft Authenticator app) for <strong id="pendingEmailText"></strong>. It refreshes automatically every 30 seconds.
+                            </p>
+
+                            <div class="otp-entry-row">
+                                <div class="field-group otp-input-wrap">
+                                    <label for="totpCode">6-Digit One-Time Password</label>
+                                    <input type="text" id="totpCode" inputmode="numeric" pattern="\d{6}" maxlength="6" autocomplete="one-time-code" placeholder="000000">
+                                </div>
+                                <button type="button" id="verifyCodeBtn" class="btn-sti-primary">Verify Code</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="verifiedBanner" class="verified-confirmation hidden">
+                        <div class="verified-info">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                                <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+                                <polyline points="22 4 12 14.01 9 11.01"></polyline>
+                            </svg>
+                            <span>Verified via Microsoft Authenticator as <strong id="verifiedEmailText"></strong></span>
+                        </div>
+                        <button type="button" id="changeEmailBtn" class="btn-text-action">Change eLMS Email</button>
+                    </div>
+                </section>
+
+                <hr class="section-divider">
+
+                <section class="panel-block" id="facultySection">
+                    <div class="section-head">
+                        <div>
+                            <h2 class="section-title">02. Select Faculty Teacher</h2>
+                            <p class="section-subtitle">Click a teacher below to open the consultation reason tab and view their available schedule.</p>
+                        </div>
+                        <span id="selectedTeacherLabel" class="inline-status inline-status-neutral">No teacher selected</span>
+                    </div>
+
+                    <input type="hidden" id="selectedTeacher" name="teacher" required>
+                    <input type="hidden" id="selectedReason" name="reason" required>
+
+                    <div class="teacher-grid" role="radiogroup" aria-label="Faculty teachers">
+                        <button type="button" class="teacher-card" data-teacher="Jayson Villafuerte" aria-pressed="false">
+                            <span class="teacher-avatar" aria-hidden="true">JV</span>
+                            <span class="teacher-details">
+                                <span class="teacher-name">Jayson Villafuerte</span>
+                                <span class="teacher-meta">Faculty Consultation · Room &amp; Online</span>
+                            </span>
+                        </button>
+
+                        <button type="button" class="teacher-card" data-teacher="Kar-el Paulino" aria-pressed="false">
+                            <span class="teacher-avatar" aria-hidden="true">KP</span>
+                            <span class="teacher-details">
+                                <span class="teacher-name">Kar-el Paulino</span>
+                                <span class="teacher-meta">Faculty Consultation · Room &amp; Online</span>
+                            </span>
+                        </button>
+
+                        <button type="button" class="teacher-card" data-teacher="Jerome Ocampo" aria-pressed="false">
+                            <span class="teacher-avatar" aria-hidden="true">JO</span>
+                            <span class="teacher-details">
+                                <span class="teacher-name">Jerome Ocampo</span>
+                                <span class="teacher-meta">Faculty Consultation · Room &amp; Online</span>
+                            </span>
+                        </button>
+                    </div>
+
+                    <div id="reasonTabContainer" class="reason-tab-panel hidden">
+                        <div class="reason-tab-header" role="tablist" aria-label="Consultation reason section">
+                            <button type="button" class="reason-tab-trigger active" role="tab" aria-selected="true" aria-controls="reasonTabContent" id="reasonTabButton">
+                                Reason for Consultation — <span id="reasonTabTeacherName"></span>
+                            </button>
+                        </div>
+
+                        <div id="reasonTabContent" class="reason-options-list" role="tabpanel" aria-labelledby="reasonTabButton">
+                            <button type="button" class="reason-option" data-reason="Signing Clearance or Forms" aria-pressed="false">
+                                <span class="reason-radio" aria-hidden="true"></span>
+                                <span class="reason-copy">
+                                    <span class="reason-title">Signing Clearance or Forms</span>
+                                    <span class="reason-desc">Getting required signatures at the end of the semester or school year.</span>
+                                </span>
+                            </button>
+
+                            <button type="button" class="reason-option" data-reason="Submitting Excuse Letters or Medical Certificates" aria-pressed="false">
+                                <span class="reason-radio" aria-hidden="true"></span>
+                                <span class="reason-copy">
+                                    <span class="reason-title">Submitting Excuse Letters or Medical Certificates</span>
+                                    <span class="reason-desc">Formally explaining absences or tardiness.</span>
+                                </span>
+                            </button>
+
+                            <button type="button" class="reason-option" data-reason="Recommendation Letters" aria-pressed="false">
+                                <span class="reason-radio" aria-hidden="true"></span>
+                                <span class="reason-copy">
+                                    <span class="reason-title">Recommendation Letters</span>
+                                    <span class="reason-desc">Requesting a character reference or academic recommendation for scholarships, internships, or college applications.</span>
+                                </span>
+                            </button>
+                        </div>
+                    </div>
+                </section>
+
+                <hr class="section-divider">
+
+                <section class="panel-block" id="scheduleSlotSection">
+                    <div class="section-head">
+                        <div>
+                            <h2 class="section-title">03. Date &amp; Available Time Slots</h2>
+                            <p class="section-subtitle">Choose an upcoming date and click an available hourly time slot.</p>
+                        </div>
+                        <button type="button" id="quickSlotBtn" class="btn-text-action">Select Next Open Slot</button>
+                    </div>
+
+                    <div class="date-slot-controls">
+                        <div class="field-group date-picker-group">
+                            <label for="appointmentDate">Appointment Date <span class="req">*</span></label>
+                            <input type="date" id="appointmentDate" name="appointmentDate" required>
+                        </div>
+                        <div class="slot-legend" aria-label="Time slot legend">
+                            <span class="legend-item"><span class="legend-swatch swatch-open" aria-hidden="true"></span>Open</span>
+                            <span class="legend-item"><span class="legend-swatch swatch-selected" aria-hidden="true"></span>Selected</span>
+                            <span class="legend-item"><span class="legend-swatch swatch-booked" aria-hidden="true"></span>Booked</span>
+                        </div>
+                    </div>
+
+                    <input type="hidden" id="timeSlot" name="timeSlot" required>
+
+                    <div class="slot-periods">
+                        <div class="slot-period-group">
+                            <h3 class="slot-period-label">Morning Sessions</h3>
+                            <div id="morningSlotsGrid" class="slots-grid"></div>
+                        </div>
+                        <div class="slot-period-group">
+                            <h3 class="slot-period-label">Afternoon Sessions</h3>
+                            <div id="afternoonSlotsGrid" class="slots-grid"></div>
+                        </div>
+                    </div>
+                </section>
+            </div>
+
+            <aside class="workspace-summary" aria-label="Booking summary">
+                <div class="summary-sticky">
+                    <h2 class="summary-heading">Consultation Summary</h2>
+
+                    <dl class="summary-list">
+                        <div class="summary-row">
+                            <dt>Student</dt>
+                            <dd id="summaryStudent">—</dd>
+                        </div>
+                        <div class="summary-row">
+                            <dt>eLMS Account</dt>
+                            <dd id="summaryEmail" class="mono-text">—</dd>
+                        </div>
+                        <div class="summary-row">
+                            <dt>Authenticator</dt>
+                            <dd id="summaryAuth">Not verified</dd>
+                        </div>
+                        <div class="summary-row">
+                            <dt>Teacher</dt>
+                            <dd id="summaryTeacher">Select a teacher</dd>
+                        </div>
+                        <div class="summary-row">
+                            <dt>Reason</dt>
+                            <dd id="summaryReason">Select a reason</dd>
+                        </div>
+                        <div class="summary-row">
+                            <dt>Date</dt>
+                            <dd id="summaryDate" class="mono-text">—</dd>
+                        </div>
+                        <div class="summary-row">
+                            <dt>Time Slot</dt>
+                            <dd id="summarySlot" class="mono-text">Select a slot</dd>
+                        </div>
+                    </dl>
+
+                    <div class="summary-actions">
+                        <button type="submit" id="confirmBookingBtn" class="btn-sti-gold">Confirm Booking</button>
+                        <button type="button" id="cancelFormBtn" class="btn-sti-secondary">Clear Selection</button>
+                    </div>
+                </div>
+            </aside>
+        </form>
+
+        <section class="schedules-panel" id="schedulesTableSection">
+            <div class="schedules-header">
+                <div>
+                    <h2>Scheduled Appointments</h2>
+                    <p class="section-subtitle">Confirmed faculty consultation schedules remain listed below for tracking and management.</p>
+                </div>
+                <div class="schedules-controls">
+                    <div class="filter-tabs" role="tablist" aria-label="Filter schedules by teacher">
+                        <button type="button" class="filter-tab active" data-filter-teacher="all" role="tab" aria-selected="true">All</button>
+                        <button type="button" class="filter-tab" data-filter-teacher="Jayson Villafuerte" role="tab" aria-selected="false">J. Villafuerte</button>
+                        <button type="button" class="filter-tab" data-filter-teacher="Kar-el Paulino" role="tab" aria-selected="false">K. Paulino</button>
+                        <button type="button" class="filter-tab" data-filter-teacher="Jerome Ocampo" role="tab" aria-selected="false">J. Ocampo</button>
+                    </div>
+                    <input type="search" id="scheduleSearchInput" class="search-input" placeholder="Search name, email, or reason..." aria-label="Search scheduled appointments">
+                    <span id="appointmentCount" class="schedule-count mono-text">0 Scheduled</span>
+                </div>
+            </div>
+
+            <div class="table-wrapper">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Student Name</th>
+                            <th>eLMS Email</th>
+                            <th>Teacher</th>
+                            <th>Reason</th>
+                            <th>Date</th>
+                            <th>Time Slot</th>
+                            <th class="col-action">Action</th>
+                        </tr>
+                    </thead>
+                    <tbody id="appointmentsTableBody">
+                        <tr>
+                            <td colspan="8" class="empty-state">No consultations scheduled yet. Verify your eLMS email and confirm your first booking above.</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </main>
+
+    <script src="app.js"></script>
+</body>
+</html>
