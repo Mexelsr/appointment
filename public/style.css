@@ -97,11 +97,11 @@ a:focus-visible {
 }
 
 .brand-logo {
-    width: 36px;
-    height: 36px;
+    width: 40px;
+    height: 40px;
     border-radius: 6px;
     object-fit: cover;
-    border: 1px solid rgba(255, 255, 255, 0.3);
+    border: 1px solid rgba(255, 255, 255, 0.35);
     flex-shrink: 0;
 }
 
