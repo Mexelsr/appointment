@@ -1,10 +1,22 @@
 const API_APPOINTMENTS_URL = "/api/appointments";
+const API_TIME_URL = "/api/time";
 const API_TOTP_SETUP_URL = "/api/auth/totp/setup";
 const API_TOTP_CURRENT_URL = "/api/auth/totp/current";
 const API_TOTP_VERIFY_URL = "/api/auth/totp/verify";
 
+const PHT_TIME_ZONE = "Asia/Manila";
 const MORNING_SLOTS = ["9:00 AM", "10:00 AM", "11:00 AM", "12:00 PM"];
 const AFTERNOON_SLOTS = ["1:00 PM", "2:00 PM", "3:00 PM", "4:00 PM"];
+const SLOT_MINUTES = {
+    "9:00 AM": 9 * 60,
+    "10:00 AM": 10 * 60,
+    "11:00 AM": 11 * 60,
+    "12:00 PM": 12 * 60,
+    "1:00 PM": 13 * 60,
+    "2:00 PM": 14 * 60,
+    "3:00 PM": 15 * 60,
+    "4:00 PM": 16 * 60,
+};
 const ELMS_EMAIL_REGEX =
   /^[a-zA-Z0-9]+([._-][a-zA-Z0-9]+)*@([a-zA-Z0-9-]+\.)*sti\.edu\.ph$/i;
 
@@ -39,6 +51,8 @@ const reasonOptions = Array.from(document.querySelectorAll(".reason-option"));
 const selectedReasonInput = document.getElementById("selectedReason");
 
 const dateInput = document.getElementById("appointmentDate");
+const phtClockText = document.getElementById("phtClockText");
+const slotAvailabilityNotice = document.getElementById("slotAvailabilityNotice");
 const timeSlotInput = document.getElementById("timeSlot");
 const morningSlotsGrid = document.getElementById("morningSlotsGrid");
 const afternoonSlotsGrid = document.getElementById("afternoonSlotsGrid");
@@ -67,27 +81,146 @@ let otpRemainingSeconds = 30;
 let otpPeriodSeconds = 30;
 let otpTickerId = null;
 let isRefreshingOtp = false;
+let serverClockOffsetMs = 0;
+let phtClockTickerId = null;
+let lastRenderedPhtMinuteKey = "";
 let selectedTeacher = "";
 let selectedReason = "";
 let selectedSlot = "";
 let activeTeacherFilter = "all";
 let searchQuery = "";
 
-document.addEventListener("DOMContentLoaded", () => {
+document.addEventListener("DOMContentLoaded", async () => {
+    await syncServerClock();
     setDefaultDateToToday();
     renderSlots();
     updateSummary();
+    startPhtClockTicker();
     fetchAppointments();
 });
 
+function getPhtNow() {
+    const now = new Date(Date.now() + serverClockOffsetMs);
+    const parts = new Intl.DateTimeFormat("en-US", {
+        timeZone: PHT_TIME_ZONE,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hourCycle: "h23",
+    }).formatToParts(now);
+
+    const map = {};
+    parts.forEach((part) => {
+        if (part.type !== "literal") {
+            map[part.type] = part.value;
+        }
+    });
+
+    const hour24 = Number(map.hour);
+    const minute = Number(map.minute);
+    const date = `${map.year}-${map.month}-${map.day}`;
+
+    const formattedDate = new Intl.DateTimeFormat("en-US", {
+        timeZone: PHT_TIME_ZONE,
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+    }).format(now);
+
+    const formattedTime = new Intl.DateTimeFormat("en-US", {
+        timeZone: PHT_TIME_ZONE,
+        hour: "numeric",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: true,
+    }).format(now);
+
+    return {
+        date,
+        hour24,
+        minute,
+        minutesSinceMidnight: hour24 * 60 + minute,
+        formattedDate,
+        formattedTime,
+    };
+}
+
+async function syncServerClock() {
+    try {
+        const before = Date.now();
+        const response = await fetch(API_TIME_URL);
+        if (!response.ok) {
+            return;
+        }
+        const data = await response.json();
+        const after = Date.now();
+        const localMidpoint = Math.round((before + after) / 2);
+        serverClockOffsetMs = Number(data.serverTimestampMs) - localMidpoint;
+    } catch {
+        serverClockOffsetMs = 0;
+    }
+}
+
+function startPhtClockTicker() {
+    if (phtClockTickerId !== null) {
+        clearInterval(phtClockTickerId);
+    }
+    updatePhtClockDisplay();
+    phtClockTickerId = setInterval(() => {
+        updatePhtClockDisplay();
+    }, 1000);
+    setInterval(() => {
+        syncServerClock();
+    }, 60000);
+}
+
+function updatePhtClockDisplay() {
+    const pht = getPhtNow();
+    phtClockText.textContent = `${pht.formattedDate} · ${pht.formattedTime} PHT`;
+
+    if (dateInput.min !== pht.date) {
+        dateInput.min = pht.date;
+    }
+    if (dateInput.value && dateInput.value < pht.date) {
+        dateInput.value = pht.date;
+        selectedSlot = "";
+        timeSlotInput.value = "";
+        updateSummary();
+    }
+
+    const minuteKey = `${pht.date}-${pht.minutesSinceMidnight}`;
+    if (minuteKey !== lastRenderedPhtMinuteKey) {
+        lastRenderedPhtMinuteKey = minuteKey;
+        if (selectedSlot && isSlotPassed(selectedSlot, dateInput.value, pht)) {
+            selectedSlot = "";
+            timeSlotInput.value = "";
+            updateSummary();
+        }
+        renderSlots();
+    }
+}
+
+function isSlotPassed(slot, chosenDate, phtNow = getPhtNow()) {
+    if (!chosenDate) {
+        return false;
+    }
+    if (chosenDate < phtNow.date) {
+        return true;
+    }
+    if (chosenDate > phtNow.date) {
+        return false;
+    }
+    const slotMinutes = SLOT_MINUTES[slot];
+    return typeof slotMinutes === "number" && slotMinutes <= phtNow.minutesSinceMidnight;
+}
+
 function setDefaultDateToToday() {
-    const today = new Date();
-    const year = today.getFullYear();
-    const month = String(today.getMonth() + 1).padStart(2, "0");
-    const day = String(today.getDate()).padStart(2, "0");
-    const todayStr = `${year}-${month}-${day}`;
-    dateInput.min = todayStr;
-    dateInput.value = todayStr;
+    const pht = getPhtNow();
+    dateInput.min = pht.date;
+    dateInput.value = pht.date;
 }
 
 function isValidElmsEmailFormat(email) {
@@ -133,6 +266,12 @@ emailInput.addEventListener("input", () => {
 });
 
 dateInput.addEventListener("change", () => {
+    const pht = getPhtNow();
+    dateInput.min = pht.date;
+    if (dateInput.value && dateInput.value < pht.date) {
+        dateInput.value = pht.date;
+        showAlert(`Past dates are not available. Today in PHT is ${pht.date}.`, "error");
+    }
     selectedSlot = "";
     timeSlotInput.value = "";
     renderSlots();
@@ -187,10 +326,19 @@ reasonOptions.forEach((option) => {
 
 quickSlotBtn.addEventListener("click", () => {
     const bookedSet = getBookedSlotsForCurrentSelection();
+    const chosenDate = dateInput.value;
+    const pht = getPhtNow();
     const allSlots = [...MORNING_SLOTS, ...AFTERNOON_SLOTS];
-    const openSlot = allSlots.find((slot) => !bookedSet.has(slot));
+    const openSlot = allSlots.find(
+        (slot) => !bookedSet.has(slot) && !isSlotPassed(slot, chosenDate, pht)
+    );
     if (!openSlot) {
-        showAlert("No open slots remain for this selection on the chosen date.", "error");
+        showAlert(
+            chosenDate === pht.date
+                ? "No remaining open slots for today (PHT). Please pick a future date."
+                : "No open slots remain for this selection on the chosen date.",
+            "error"
+        );
         return;
     }
     selectSlot(openSlot);
@@ -480,21 +628,44 @@ function getBookedSlotsForCurrentSelection() {
 
 function renderSlots() {
     const bookedSet = getBookedSlotsForCurrentSelection();
-    renderSlotGroup(morningSlotsGrid, MORNING_SLOTS, bookedSet);
-    renderSlotGroup(afternoonSlotsGrid, AFTERNOON_SLOTS, bookedSet);
+    const pht = getPhtNow();
+    const chosenDate = dateInput.value;
+    renderSlotGroup(morningSlotsGrid, MORNING_SLOTS, bookedSet, chosenDate, pht);
+    renderSlotGroup(afternoonSlotsGrid, AFTERNOON_SLOTS, bookedSet, chosenDate, pht);
+
+    const allSlots = [...MORNING_SLOTS, ...AFTERNOON_SLOTS];
+    const allPassedToday =
+        chosenDate === pht.date &&
+        allSlots.every((slot) => isSlotPassed(slot, chosenDate, pht));
+
+    if (allPassedToday) {
+        slotAvailabilityNotice.textContent = `Today's consultation hours (9:00 AM – 4:00 PM PHT) have ended (${pht.formattedTime} PHT). Choose tomorrow or a later date.`;
+        slotAvailabilityNotice.classList.remove("hidden");
+    } else {
+        slotAvailabilityNotice.textContent = "";
+        slotAvailabilityNotice.classList.add("hidden");
+    }
 }
 
-function renderSlotGroup(container, slots, bookedSet) {
+function renderSlotGroup(container, slots, bookedSet, chosenDate, pht) {
     container.textContent = "";
 
     slots.forEach((slot) => {
         const isBooked = bookedSet.has(slot);
-        const isSelected = !isBooked && selectedSlot === slot;
+        const isPassed = !isBooked && isSlotPassed(slot, chosenDate, pht);
+        const isDisabled = isBooked || isPassed;
+        const isSelected = !isDisabled && selectedSlot === slot;
 
         const button = document.createElement("button");
         button.type = "button";
-        button.className = isSelected ? "slot-card selected" : "slot-card";
-        button.disabled = isBooked;
+        if (isPassed) {
+            button.className = "slot-card slot-passed";
+        } else if (isSelected) {
+            button.className = "slot-card selected";
+        } else {
+            button.className = "slot-card";
+        }
+        button.disabled = isDisabled;
         button.setAttribute("aria-pressed", String(isSelected));
 
         const timeSpan = document.createElement("span");
@@ -503,7 +674,13 @@ function renderSlotGroup(container, slots, bookedSet) {
 
         const statusSpan = document.createElement("span");
         statusSpan.className = "slot-status";
-        statusSpan.textContent = isBooked ? "Booked" : isSelected ? "Selected" : "Open";
+        statusSpan.textContent = isBooked
+            ? "Booked"
+            : isPassed
+            ? "Passed"
+            : isSelected
+            ? "Selected"
+            : "Open";
 
         const barSpan = document.createElement("span");
         barSpan.className = "slot-bar";
@@ -512,7 +689,7 @@ function renderSlotGroup(container, slots, bookedSet) {
         button.appendChild(statusSpan);
         button.appendChild(barSpan);
 
-        if (!isBooked) {
+        if (!isDisabled) {
             button.addEventListener("click", () => selectSlot(slot));
         }
 
@@ -703,14 +880,27 @@ bookingForm.addEventListener("submit", async (event) => {
         return;
     }
 
-    if (!dateInput.value) {
-        showAlert("Choose an appointment date.", "error");
+    const pht = getPhtNow();
+    if (!dateInput.value || dateInput.value < pht.date) {
+        showAlert(`Choose today (${pht.date}) or a future date in PHT.`, "error");
         dateInput.focus();
         return;
     }
 
     if (!selectedSlot) {
         showAlert("Select an available time slot.", "error");
+        return;
+    }
+
+    if (isSlotPassed(selectedSlot, dateInput.value, pht)) {
+        selectedSlot = "";
+        timeSlotInput.value = "";
+        renderSlots();
+        updateSummary();
+        showAlert(
+            `That time slot has already passed today (${pht.formattedTime} PHT). Pick a later slot or a future date.`,
+            "error"
+        );
         return;
     }
 

@@ -215,9 +215,14 @@
                     <div class="section-head">
                         <div>
                             <h2 class="section-title">03. Date &amp; Available Time Slots</h2>
-                            <p class="section-subtitle">Choose an upcoming date and click an available hourly time slot.</p>
+                            <p class="section-subtitle">Synced to Philippine Time (PHT). Past dates and elapsed hours today cannot be scheduled.</p>
                         </div>
                         <button type="button" id="quickSlotBtn" class="btn-text-action">Select Next Open Slot</button>
+                    </div>
+
+                    <div class="pht-clock-bar">
+                        <span class="pht-clock-label">Philippine Time (PHT)</span>
+                        <span id="phtClockText" class="pht-clock-value mono-text">Syncing PHT clock...</span>
                     </div>
 
                     <div class="date-slot-controls">
@@ -229,8 +234,11 @@
                             <span class="legend-item"><span class="legend-swatch swatch-open" aria-hidden="true"></span>Open</span>
                             <span class="legend-item"><span class="legend-swatch swatch-selected" aria-hidden="true"></span>Selected</span>
                             <span class="legend-item"><span class="legend-swatch swatch-booked" aria-hidden="true"></span>Booked</span>
+                            <span class="legend-item"><span class="legend-swatch swatch-passed" aria-hidden="true"></span>Passed</span>
                         </div>
                     </div>
+
+                    <p id="slotAvailabilityNotice" class="slot-notice hidden" role="status"></p>
 
                     <input type="hidden" id="timeSlot" name="timeSlot" required>
 
