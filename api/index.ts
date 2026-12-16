@@ -15,17 +15,32 @@ interface Appointment {
   createdAt: string;
 }
 
-interface TotpRecord {
+interface UserAccount {
   email: string;
-  secret: string;
-  verified: boolean;
-  failedAttempts: number;
-  lockedUntil: number;
+  fullName: string;
+  passwordSalt: string;
+  passwordHash: string;
+  totpSecret: string;
+  totpPaired: boolean;
+  failedPasswordAttempts: number;
+  passwordLockedUntil: number;
+  createdAt: string;
 }
 
-interface SessionRecord {
+interface AuthChallenge {
+  id: string;
   email: string;
+  fullName: string;
+  failedAttempts: number;
+  lockedUntil: number;
   expiresAt: number;
+}
+
+interface SessionPayload {
+  sid: string;
+  email: string;
+  fullName: string;
+  exp: number;
 }
 
 interface PhtClockInfo {
@@ -78,9 +93,12 @@ const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const ELMS_EMAIL_REGEX =
   /^[a-zA-Z0-9]+([._-][a-zA-Z0-9]+)*@([a-zA-Z0-9-]+\.)*sti\.edu\.ph$/i;
 const SESSION_TTL_MS = 2 * 60 * 60 * 1000;
+const CHALLENGE_TTL_MS = 10 * 60 * 1000;
 const LOCKOUT_MS = 60 * 1000;
 const MAX_FAILED_ATTEMPTS = 5;
 const TOTP_PERIOD_SECONDS = 30;
+const AUTH_SIGNING_SECRET =
+  process.env.AUTH_SECRET || crypto.randomBytes(32).toString("hex");
 
 const app = express();
 
@@ -88,8 +106,9 @@ app.disable("x-powered-by");
 app.use(express.json({ limit: "16kb" }));
 
 const appointments: Appointment[] = [];
-const totpStore = new Map<string, TotpRecord>();
-const sessionStore = new Map<string, SessionRecord>();
+const userStore = new Map<string, UserAccount>();
+const challengeStore = new Map<string, AuthChallenge>();
+const revokedSessionIds = new Set<string>();
 let nextId = 1;
 
 function isBlank(value: unknown): boolean {
@@ -108,11 +127,36 @@ function isValidElmsEmail(email: string): boolean {
   if (parts.length !== 2) {
     return false;
   }
-  const domain = parts[1];
-  if (domain.includes("..")) {
+  if (parts[1].includes("..")) {
     return false;
   }
   return true;
+}
+
+function hashPassword(password: string, salt: string): string {
+  return crypto.scryptSync(password, salt, 64).toString("hex");
+}
+
+function verifyPasswordHash(
+  password: string,
+  salt: string,
+  storedHex: string
+): boolean {
+  const derived = crypto.scryptSync(password, salt, 64);
+  const stored = Buffer.from(storedHex, "hex");
+  if (derived.length !== stored.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(derived, stored);
+}
+
+function safeEqualStrings(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(bufA, bufB);
 }
 
 function encodeBase32(buffer: Buffer): string {
@@ -187,20 +231,117 @@ function generateTotpCode(secret: string, timeStep: number): string {
 
 function verifyTotpCode(secret: string, code: string): boolean {
   const { step: currentStep } = getCurrentStepInfo();
-  const candidateBuf = Buffer.from(code, "utf8");
-
   for (let drift = -1; drift <= 1; drift++) {
     const expected = generateTotpCode(secret, currentStep + drift);
-    const expectedBuf = Buffer.from(expected, "utf8");
-    if (
-      candidateBuf.length === expectedBuf.length &&
-      crypto.timingSafeEqual(candidateBuf, expectedBuf)
-    ) {
+    if (safeEqualStrings(code, expected)) {
       return true;
     }
   }
-
   return false;
+}
+
+function signToken(payload: object): string {
+  const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString(
+    "base64url"
+  );
+  const sig = crypto
+    .createHmac("sha256", AUTH_SIGNING_SECRET)
+    .update(encoded)
+    .digest("base64url");
+  return `${encoded}.${sig}`;
+}
+
+function verifySignedToken<T extends { exp?: number }>(token: string): T | null {
+  const parts = token.split(".");
+  if (parts.length !== 2) {
+    return null;
+  }
+  const [encoded, sig] = parts;
+  if (!encoded || !sig) {
+    return null;
+  }
+  const expectedSig = crypto
+    .createHmac("sha256", AUTH_SIGNING_SECRET)
+    .update(encoded)
+    .digest("base64url");
+  if (!safeEqualStrings(sig, expectedSig)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(encoded, "base64url").toString("utf8")
+    ) as T;
+    if (typeof parsed.exp === "number" && Date.now() > parsed.exp) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function getVerifiedSession(req: Request): SessionPayload | null {
+  const authHeader = req.header("authorization");
+  if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    return null;
+  }
+  const token = authHeader.slice(7).trim();
+  if (!token) {
+    return null;
+  }
+  const payload = verifySignedToken<SessionPayload>(token);
+  if (!payload || revokedSessionIds.has(payload.sid)) {
+    return null;
+  }
+  return payload;
+}
+
+async function buildChallengeResponse(
+  user: UserAccount,
+  challenge: AuthChallenge
+) {
+  const issuer = "STI eLMS Consultation";
+  const label = encodeURIComponent(`${issuer}:${user.email}`);
+  const otpauthUrl = `otpauth://totp/${label}?secret=${user.totpSecret}&issuer=${encodeURIComponent(
+    issuer
+  )}&algorithm=SHA1&digits=6&period=30`;
+
+  const qrCodeDataUrl = await QRCode.toDataURL(otpauthUrl, {
+    width: 192,
+    margin: 1,
+    color: {
+      dark: "#003B73",
+      light: "#FFFFFF",
+    },
+  });
+
+  const challengeToken = signToken({
+    cid: challenge.id,
+    email: user.email,
+    exp: challenge.expiresAt,
+  });
+
+  return {
+    challengeToken,
+    email: user.email,
+    fullName: user.fullName,
+    needsPairing: !user.totpPaired,
+    secret: user.totpSecret,
+    qrCodeDataUrl,
+  };
+}
+
+function createAuthChallenge(user: UserAccount): AuthChallenge {
+  const challenge: AuthChallenge = {
+    id: crypto.randomBytes(16).toString("hex"),
+    email: user.email,
+    fullName: user.fullName,
+    failedAttempts: 0,
+    lockedUntil: 0,
+    expiresAt: Date.now() + CHALLENGE_TTL_MS,
+  };
+  challengeStore.set(challenge.id, challenge);
+  return challenge;
 }
 
 function getPhtClockInfo(now: Date = new Date()): PhtClockInfo {
@@ -265,32 +406,12 @@ function isValidIsoDate(dateStr: string): boolean {
   );
 }
 
-function getVerifiedSession(req: Request): SessionRecord | null {
-  const authHeader = req.header("authorization");
-  if (!authHeader || !authHeader.startsWith("Bearer ")) {
-    return null;
-  }
-  const token = authHeader.slice(7).trim();
-  if (!token) {
-    return null;
-  }
-  const session = sessionStore.get(token);
-  if (!session) {
-    return null;
-  }
-  if (Date.now() > session.expiresAt) {
-    sessionStore.delete(token);
-    return null;
-  }
-  return session;
-}
-
-app.post("/api/auth/totp/setup", async (req: Request, res: Response) => {
+app.post("/api/auth/check-email", (req: Request, res: Response) => {
   const rawEmail = req.body?.email;
   if (isBlank(rawEmail)) {
     res.status(400).json({
       message:
-        "Invalid STI eLMS email. Please enter your STI eLMS account (e.g., delacruz.12345@baliwag.sti.edu.ph).",
+        "Enter your STI eLMS email address (e.g., delacruz.12345@baliwag.sti.edu.ph).",
     });
     return;
   }
@@ -304,58 +425,30 @@ app.post("/api/auth/totp/setup", async (req: Request, res: Response) => {
     return;
   }
 
-  let record = totpStore.get(email);
-  if (!record) {
-    const secret = encodeBase32(crypto.randomBytes(20));
-    record = {
-      email,
-      secret,
-      verified: false,
-      failedAttempts: 0,
-      lockedUntil: 0,
-    };
-    totpStore.set(email, record);
-  }
-
-  const issuer = "STI eLMS Consultation";
-  const label = encodeURIComponent(`${issuer}:${email}`);
-  const otpauthUrl = `otpauth://totp/${label}?secret=${record.secret}&issuer=${encodeURIComponent(
-    issuer
-  )}&algorithm=SHA1&digits=6&period=30`;
-
-  const { step, remainingSeconds } = getCurrentStepInfo();
-  const currentOtp = generateTotpCode(record.secret, step);
-
-  try {
-    const qrCodeDataUrl = await QRCode.toDataURL(otpauthUrl, {
-      width: 200,
-      margin: 1,
-      color: {
-        dark: "#003B73",
-        light: "#FFFFFF",
-      },
-    });
-
-    res.json({
-      email: record.email,
-      secret: record.secret,
-      otpauthUrl,
-      qrCodeDataUrl,
-      currentOtp,
-      remainingSeconds,
-      periodSeconds: TOTP_PERIOD_SECONDS,
-    });
-  } catch {
-    res
-      .status(500)
-      .json({ message: "Unable to generate one-time password setup." });
-  }
+  const existing = userStore.get(email);
+  res.json({
+    email,
+    exists: Boolean(existing),
+  });
 });
 
-app.get("/api/auth/totp/current", (req: Request, res: Response) => {
-  const rawEmail = req.query.email;
-  if (isBlank(rawEmail)) {
-    res.status(400).json({ message: "Invalid STI eLMS email." });
+app.post("/api/auth/register", async (req: Request, res: Response) => {
+  const rawFullName = req.body?.fullName;
+  const rawEmail = req.body?.email;
+  const rawPassword = req.body?.password;
+
+  if (isBlank(rawFullName) || isBlank(rawEmail) || isBlank(rawPassword)) {
+    res.status(400).json({
+      message: "Full name, STI eLMS email, and password are required.",
+    });
+    return;
+  }
+
+  const fullName = (rawFullName as string).trim();
+  if (fullName.length < 2 || fullName.length > 100) {
+    res.status(400).json({
+      message: "Full name must be between 2 and 100 characters.",
+    });
     return;
   }
 
@@ -363,37 +456,63 @@ app.get("/api/auth/totp/current", (req: Request, res: Response) => {
   if (!isValidElmsEmail(email)) {
     res.status(400).json({
       message:
-        "Invalid STI eLMS account. Use a valid STI eLMS email (e.g., delacruz.12345@baliwag.sti.edu.ph).",
+        "Invalid STI eLMS account. Check the spelling and use a valid STI eLMS email (e.g., delacruz.12345@baliwag.sti.edu.ph).",
     });
     return;
   }
 
-  const record = totpStore.get(email);
-  if (!record) {
-    res.status(404).json({
-      message: "Click Verify eLMS first to start one-time password verification.",
+  const password = rawPassword as string;
+  if (password.length < 8 || password.length > 128) {
+    res.status(400).json({
+      message: "Password must be at least 8 characters long.",
     });
     return;
   }
 
-  const { step, remainingSeconds } = getCurrentStepInfo();
-  const currentOtp = generateTotpCode(record.secret, step);
+  if (userStore.has(email)) {
+    res.status(409).json({
+      message:
+        "This STI eLMS account is already registered. Sign in with your password.",
+    });
+    return;
+  }
 
-  res.json({
-    email: record.email,
-    currentOtp,
-    remainingSeconds,
-    periodSeconds: TOTP_PERIOD_SECONDS,
-  });
+  const passwordSalt = crypto.randomBytes(16).toString("hex");
+  const passwordHash = hashPassword(password, passwordSalt);
+  const totpSecret = encodeBase32(crypto.randomBytes(20));
+
+  const user: UserAccount = {
+    email,
+    fullName,
+    passwordSalt,
+    passwordHash,
+    totpSecret,
+    totpPaired: false,
+    failedPasswordAttempts: 0,
+    passwordLockedUntil: 0,
+    createdAt: new Date().toISOString(),
+  };
+
+  userStore.set(email, user);
+  const challenge = createAuthChallenge(user);
+
+  try {
+    const payload = await buildChallengeResponse(user, challenge);
+    res.status(201).json(payload);
+  } catch {
+    res.status(500).json({
+      message: "Unable to initialize mobile Authenticator verification.",
+    });
+  }
 });
 
-app.post("/api/auth/totp/verify", (req: Request, res: Response) => {
+app.post("/api/auth/login", async (req: Request, res: Response) => {
   const rawEmail = req.body?.email;
-  const rawCode = req.body?.code;
+  const rawPassword = req.body?.password;
 
-  if (isBlank(rawEmail) || isBlank(rawCode)) {
+  if (isBlank(rawEmail) || isBlank(rawPassword)) {
     res.status(400).json({
-      message: "eLMS email and 6-digit one-time password code are required.",
+      message: "STI eLMS email and password are required.",
     });
     return;
   }
@@ -407,67 +526,225 @@ app.post("/api/auth/totp/verify", (req: Request, res: Response) => {
     return;
   }
 
-  const code = (rawCode as string).replace(/\s+/g, "").trim();
-  if (!/^\d{6}$/.test(code)) {
-    res.status(400).json({
-      message: "Invalid code. Enter the 6-digit one-time password.",
-    });
-    return;
-  }
-
-  const record = totpStore.get(email);
-  if (!record) {
-    res.status(404).json({
-      message: "Click Verify eLMS first to generate your one-time password.",
+  const user = userStore.get(email);
+  if (!user) {
+    res.status(401).json({
+      message:
+        "No account found for this STI eLMS email. Select Create one to set up your password.",
     });
     return;
   }
 
   const now = Date.now();
-  if (record.lockedUntil > now) {
-    const remainingSec = Math.ceil((record.lockedUntil - now) / 1000);
+  if (user.passwordLockedUntil > now) {
+    const remaining = Math.ceil((user.passwordLockedUntil - now) / 1000);
+    res.status(429).json({
+      message: `Too many failed sign-in attempts. Try again in ${remaining} seconds.`,
+    });
+    return;
+  }
+
+  const password = rawPassword as string;
+  if (!verifyPasswordHash(password, user.passwordSalt, user.passwordHash)) {
+    user.failedPasswordAttempts += 1;
+    if (user.passwordLockedUntil === 0 && user.failedPasswordAttempts >= MAX_FAILED_ATTEMPTS) {
+      user.passwordLockedUntil = now + LOCKOUT_MS;
+      user.failedPasswordAttempts = 0;
+    }
+    res.status(401).json({
+      message: "Your STI eLMS email or password is incorrect.",
+    });
+    return;
+  }
+
+  user.failedPasswordAttempts = 0;
+  user.passwordLockedUntil = 0;
+
+  const challenge = createAuthChallenge(user);
+
+  try {
+    const payload = await buildChallengeResponse(user, challenge);
+    res.json(payload);
+  } catch {
+    res.status(500).json({
+      message: "Unable to initialize mobile Authenticator verification.",
+    });
+  }
+});
+
+app.post("/api/auth/reset-password", (req: Request, res: Response) => {
+  const rawEmail = req.body?.email;
+  const rawOtpCode = req.body?.otpCode;
+  const rawNewPassword = req.body?.newPassword;
+
+  if (isBlank(rawEmail) || isBlank(rawOtpCode) || isBlank(rawNewPassword)) {
+    res.status(400).json({
+      message:
+        "STI eLMS email, 6-digit Microsoft Authenticator code, and new password are required.",
+    });
+    return;
+  }
+
+  const email = normalizeEmail(rawEmail as string);
+  if (!isValidElmsEmail(email)) {
+    res.status(400).json({
+      message: "Invalid STI eLMS account.",
+    });
+    return;
+  }
+
+  const user = userStore.get(email);
+  if (!user) {
+    res.status(404).json({
+      message: "No portal account found for this STI eLMS email.",
+    });
+    return;
+  }
+
+  const code = (rawOtpCode as string).replace(/\s+/g, "").trim();
+  if (!/^\d{6}$/.test(code) || !verifyTotpCode(user.totpSecret, code)) {
+    res.status(401).json({
+      message:
+        "Invalid or expired 6-digit code from your mobile Authenticator app.",
+    });
+    return;
+  }
+
+  const newPassword = rawNewPassword as string;
+  if (newPassword.length < 8 || newPassword.length > 128) {
+    res.status(400).json({
+      message: "New password must be at least 8 characters long.",
+    });
+    return;
+  }
+
+  const salt = crypto.randomBytes(16).toString("hex");
+  user.passwordSalt = salt;
+  user.passwordHash = hashPassword(newPassword, salt);
+  user.failedPasswordAttempts = 0;
+  user.passwordLockedUntil = 0;
+
+  res.json({
+    message: "Password updated. You can now sign in with your new password.",
+  });
+});
+
+app.post("/api/auth/challenge/verify", (req: Request, res: Response) => {
+  const rawToken = req.body?.challengeToken;
+  const rawCode = req.body?.code;
+
+  if (isBlank(rawToken) || isBlank(rawCode)) {
+    res.status(400).json({
+      message:
+        "Enter the 6-digit code from your mobile Microsoft Authenticator app.",
+    });
+    return;
+  }
+
+  const parsed = verifySignedToken<{ cid: string; email: string; exp: number }>(
+    rawToken as string
+  );
+  if (!parsed) {
+    res.status(401).json({
+      message: "Sign-in request expired. Please sign in again.",
+    });
+    return;
+  }
+
+  const challenge = challengeStore.get(parsed.cid);
+  const user = userStore.get(parsed.email);
+  if (!challenge || !user || Date.now() > challenge.expiresAt) {
+    res.status(401).json({
+      message: "Sign-in request expired. Please sign in again.",
+    });
+    return;
+  }
+
+  const now = Date.now();
+  if (challenge.lockedUntil > now) {
+    const remainingSec = Math.ceil((challenge.lockedUntil - now) / 1000);
     res.status(429).json({
       message: `Too many failed attempts. Try again in ${remainingSec} seconds.`,
     });
     return;
   }
 
-  const isMatch = verifyTotpCode(record.secret, code);
-  if (!isMatch) {
-    record.failedAttempts += 1;
-    if (record.failedAttempts >= MAX_FAILED_ATTEMPTS) {
-      record.lockedUntil = now + LOCKOUT_MS;
-      record.failedAttempts = 0;
-    }
-    res.status(401).json({
+  const code = (rawCode as string).replace(/\s+/g, "").trim();
+  if (!/^\d{6}$/.test(code)) {
+    res.status(400).json({
       message:
-        "Invalid or expired one-time password. Enter the current 6-digit code.",
+        "Enter the 6-digit code displayed in your mobile Microsoft Authenticator app.",
     });
     return;
   }
 
-  record.verified = true;
-  record.failedAttempts = 0;
-  record.lockedUntil = 0;
+  const matched = verifyTotpCode(user.totpSecret, code);
+  if (!matched) {
+    challenge.failedAttempts += 1;
+    if (challenge.failedAttempts >= MAX_FAILED_ATTEMPTS) {
+      challenge.lockedUntil = now + LOCKOUT_MS;
+      challenge.failedAttempts = 0;
+    }
+    res.status(401).json({
+      message:
+        "Invalid or expired code. Enter the current 6-digit code from your mobile Authenticator app.",
+    });
+    return;
+  }
 
-  const token = crypto.randomBytes(32).toString("hex");
-  sessionStore.set(token, {
-    email: record.email,
-    expiresAt: now + SESSION_TTL_MS,
-  });
+  user.totpPaired = true;
+  challengeStore.delete(challenge.id);
+
+  const sessionPayload: SessionPayload = {
+    sid: crypto.randomBytes(16).toString("hex"),
+    email: user.email,
+    fullName: user.fullName,
+    exp: now + SESSION_TTL_MS,
+  };
+  const token = signToken(sessionPayload);
 
   res.json({
     verified: true,
-    email: record.email,
+    email: user.email,
+    fullName: user.fullName,
     token,
   });
+});
+
+app.get("/api/auth/me", (req: Request, res: Response) => {
+  const session = getVerifiedSession(req);
+  if (!session) {
+    res.status(401).json({ message: "Sign in required." });
+    return;
+  }
+  res.json({
+    email: session.email,
+    fullName: session.fullName,
+  });
+});
+
+app.post("/api/auth/logout", (req: Request, res: Response) => {
+  const session = getVerifiedSession(req);
+  if (session) {
+    revokedSessionIds.add(session.sid);
+  }
+  res.json({ message: "Signed out successfully." });
 });
 
 app.get("/api/time", (_req: Request, res: Response) => {
   res.json(getPhtClockInfo());
 });
 
-app.get("/api/appointments", (_req: Request, res: Response) => {
+app.get("/api/appointments", (req: Request, res: Response) => {
+  const session = getVerifiedSession(req);
+  if (!session) {
+    res.status(401).json({
+      message:
+        "Sign in with your STI eLMS account to view scheduled consultations.",
+    });
+    return;
+  }
+
   const sorted = [...appointments].sort((a, b) => {
     const dateCompare = a.appointmentDate.localeCompare(b.appointmentDate);
     if (dateCompare !== 0) {
@@ -483,25 +760,21 @@ app.post("/api/appointments", (req: Request, res: Response) => {
   if (!session) {
     res.status(401).json({
       message:
-        "Verify your STI eLMS email with the 6-digit one-time password before confirming a booking.",
+        "Sign in with your STI eLMS password and mobile Authenticator code before confirming a booking.",
     });
     return;
   }
 
   const body = req.body ?? {};
-  const { fullName, email, teacher, reason, appointmentDate, timeSlot } =
-    body as {
-      fullName?: unknown;
-      email?: unknown;
-      teacher?: unknown;
-      reason?: unknown;
-      appointmentDate?: unknown;
-      timeSlot?: unknown;
-    };
+  const { fullName, teacher, reason, appointmentDate, timeSlot } = body as {
+    fullName?: unknown;
+    teacher?: unknown;
+    reason?: unknown;
+    appointmentDate?: unknown;
+    timeSlot?: unknown;
+  };
 
   if (
-    isBlank(fullName) ||
-    isBlank(email) ||
     isBlank(teacher) ||
     isBlank(reason) ||
     isBlank(appointmentDate) ||
@@ -511,24 +784,11 @@ app.post("/api/appointments", (req: Request, res: Response) => {
     return;
   }
 
-  const normalizedEmail = normalizeEmail(email as string);
-  if (!isValidElmsEmail(normalizedEmail)) {
-    res.status(400).json({
-      message:
-        "Invalid STI eLMS account. Use a valid STI eLMS email (e.g., delacruz.12345@baliwag.sti.edu.ph).",
-    });
-    return;
-  }
+  const resolvedName = !isBlank(fullName)
+    ? (fullName as string).trim()
+    : session.fullName;
 
-  if (session.email !== normalizedEmail) {
-    res.status(403).json({
-      message: "Submitted eLMS email does not match your verified eLMS email.",
-    });
-    return;
-  }
-
-  const trimmedName = (fullName as string).trim();
-  if (trimmedName.length < 2 || trimmedName.length > 100) {
+  if (resolvedName.length < 2 || resolvedName.length > 100) {
     res
       .status(400)
       .json({ message: "Full name must be between 2 and 100 characters." });
@@ -607,8 +867,8 @@ app.post("/api/appointments", (req: Request, res: Response) => {
 
   const saved: Appointment = {
     id: nextId++,
-    fullName: trimmedName,
-    email: normalizedEmail,
+    fullName: resolvedName,
+    email: session.email,
     teacher: trimmedTeacher,
     reason: trimmedReason,
     appointmentDate: trimmedDate,
@@ -625,7 +885,7 @@ app.delete("/api/appointments/:id", (req: Request, res: Response) => {
   if (!session) {
     res.status(401).json({
       message:
-        "Verify your STI eLMS email with your one-time password to cancel a booking.",
+        "Sign in with your verified STI eLMS account to cancel a booking.",
     });
     return;
   }
