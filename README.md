@@ -47,9 +47,9 @@ appointment-booking/
     ├── index.html
     ├── style.css
     ├── app.js
-    └── assets/
-        └── aistudio/
-            └── image_8b96960d.png
+    └── images/
+        ├── sti-logo.png
+        └── sti-students-banner.png
 ```
 
 ---
