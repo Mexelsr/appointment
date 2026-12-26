@@ -197,6 +197,7 @@
                     </div>
 
                     <h1 class="auth-heading">Enter password</h1>
+                    <p id="passwordStepHint" class="auth-subtext hidden"></p>
 
                     <form id="passwordStepForm" class="auth-form" novalidate>
                         <div class="auth-underline-field auth-password-wrap">
@@ -489,8 +490,8 @@
                     <section class="panel-block" id="verificationSection">
                         <div class="section-head">
                             <div>
-                                <h2 class="section-title">01. Signed-In STI eLMS Student Account</h2>
-                                <p class="section-subtitle">Authenticated with your STI eLMS password and mobile Microsoft Authenticator app.</p>
+                                <h2 id="accountSectionTitle" class="section-title">01. Signed-In STI eLMS Student Account</h2>
+                                <p id="accountSectionSubtitle" class="section-subtitle">Authenticated with your STI eLMS password and mobile Microsoft Authenticator app.</p>
                             </div>
                             <span id="authStateLabel" class="inline-status inline-status-verified">Authenticator Verified</span>
                         </div>
@@ -513,7 +514,7 @@
                                     <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
                                     <polyline points="22 4 12 14.01 9 11.01"></polyline>
                                 </svg>
-                                <span>Signed in and verified via mobile Authenticator as <strong id="verifiedEmailText"></strong></span>
+                                <span id="verifiedBannerPrefix">Signed in and verified via mobile Authenticator as </span><strong id="verifiedEmailText"></strong>
                             </div>
                             <button type="button" id="switchAccountBannerBtn" class="btn-text-action">Switch Account</button>
                         </div>

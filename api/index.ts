@@ -506,6 +506,7 @@ app.post("/api/auth/check-email", (req: Request, res: Response) => {
   res.json({
     email,
     exists: Boolean(existing),
+    skipTotp: Boolean(existing?.skipTotp || existing?.role === "admin"),
   });
 });
 
@@ -638,7 +639,7 @@ app.post("/api/auth/login", async (req: Request, res: Response) => {
   user.failedPasswordAttempts = 0;
   user.passwordLockedUntil = 0;
 
-  if (user.skipTotp) {
+  if (user.role === "admin" || user.skipTotp) {
     const sessionPayload: SessionPayload = {
       sid: crypto.randomBytes(16).toString("hex"),
       email: user.email,
@@ -652,6 +653,7 @@ app.post("/api/auth/login", async (req: Request, res: Response) => {
       email: user.email,
       fullName: user.fullName,
       role: user.role,
+      skipTotp: true,
       token,
     });
     return;

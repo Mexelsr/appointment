@@ -56,6 +56,7 @@ const emailNextBtn = document.getElementById("emailNextBtn");
 
 const passwordStepForm = document.getElementById("passwordStepForm");
 const passwordEmailDisplay = document.getElementById("passwordEmailDisplay");
+const passwordStepHint = document.getElementById("passwordStepHint");
 const gatePasswordInput = document.getElementById("gatePasswordInput");
 const togglePasswordBtn = document.getElementById("togglePasswordBtn");
 const authPasswordError = document.getElementById("authPasswordError");
@@ -93,6 +94,10 @@ const moreInfoBox = document.getElementById("moreInfoBox");
 const bookingForm = document.getElementById("bookingForm");
 const fullNameInput = document.getElementById("fullName");
 const emailInput = document.getElementById("email");
+const accountSectionTitle = document.getElementById("accountSectionTitle");
+const accountSectionSubtitle = document.getElementById("accountSectionSubtitle");
+const authStateLabel = document.getElementById("authStateLabel");
+const verifiedBannerPrefix = document.getElementById("verifiedBannerPrefix");
 const verifiedEmailText = document.getElementById("verifiedEmailText");
 const headerAuthStatus = document.getElementById("headerAuthStatus");
 
@@ -481,6 +486,14 @@ emailStepForm.addEventListener("submit", async (event) => {
 
         if (data.exists) {
             passwordEmailDisplay.textContent = gateEmail;
+            if (data.skipTotp || gateEmail === ADMIN_TEST_EMAIL) {
+                passwordStepHint.textContent =
+                    "Admin test account signs in directly with password — no Authenticator scan required.";
+                passwordStepHint.classList.remove("hidden");
+            } else {
+                passwordStepHint.textContent = "";
+                passwordStepHint.classList.add("hidden");
+            }
             gatePasswordInput.value = "";
             setInlineError(authPasswordError, gatePasswordInput, "");
             showAuthStep("password");
@@ -765,11 +778,29 @@ async function completeSignIn(data) {
     fullNameInput.value = data.fullName || "";
     emailInput.value = verifiedEmail;
     verifiedEmailText.textContent = verifiedEmail;
-    headerAuthStatus.textContent =
-        userRole === "admin" ? "Admin Test Account" : "eLMS Signed In";
-    headerAuthStatus.className = "status-text status-verified";
 
     const isAdmin = userRole === "admin";
+    headerAuthStatus.textContent = isAdmin
+        ? "Admin Test Account"
+        : "eLMS Signed In";
+    headerAuthStatus.className = "status-text status-verified";
+
+    accountSectionTitle.textContent = isAdmin
+        ? "01. Signed-In Admin Test Account"
+        : "01. Signed-In STI eLMS Student Account";
+    accountSectionSubtitle.textContent = isAdmin
+        ? "Signed in with Admin Test Account credentials (Authenticator scan disabled for admin testing)."
+        : "Authenticated with your STI eLMS password and mobile Microsoft Authenticator app.";
+    authStateLabel.textContent = isAdmin
+        ? "Admin Test Mode"
+        : "Authenticator Verified";
+    authStateLabel.className = isAdmin
+        ? "inline-status inline-status-admin"
+        : "inline-status inline-status-verified";
+    verifiedBannerPrefix.textContent = isAdmin
+        ? "Signed in as Admin Test Account: "
+        : "Signed in and verified via mobile Authenticator as ";
+
     adminConsoleSection.classList.toggle("hidden", !isAdmin);
     navAdminLink.classList.toggle("hidden", !isAdmin);
 
@@ -1208,7 +1239,11 @@ function selectSlot(slot) {
 function updateSummary() {
     summaryStudent.textContent = fullNameInput.value.trim() || "—";
     summaryEmail.textContent = verifiedEmail || "—";
-    summaryAuth.textContent = authToken ? "Verified (Mobile App)" : "Not verified";
+    summaryAuth.textContent = !authToken
+        ? "Not verified"
+        : userRole === "admin"
+        ? "Admin Test (No Authenticator)"
+        : "Verified (Mobile App)";
     summaryTeacher.textContent = selectedTeacher || "Select a teacher";
     summaryReason.textContent = selectedReason || "Select a reason";
     summaryDate.textContent = dateInput.value || "—";
