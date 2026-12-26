@@ -1697,6 +1697,373 @@ tbody tr:hover {
     border-color: var(--danger);
 }
 
+/* Admin Console, Status Badges, Unavailability & Modals */
+.inline-status-admin {
+    background-color: #FEF3C7;
+    color: #92400E;
+    border: 1px solid #FDE68A;
+}
+
+.admin-panel {
+    background-color: var(--surface);
+    border: 1px solid var(--border);
+    border-left: 4px solid var(--sti-gold);
+    border-radius: var(--radius-lg);
+    padding: 1.75rem 2rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1.35rem;
+}
+
+.admin-unavailability-controls {
+    display: grid;
+    grid-template-columns: minmax(180px, 1fr) minmax(160px, 1fr) minmax(220px, 1.4fr) auto;
+    gap: 0.9rem;
+    align-items: end;
+}
+
+.admin-unavailability-controls select,
+.modal-form select {
+    width: 100%;
+    min-height: 42px;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background-color: var(--surface);
+    color: var(--text-main);
+    font-family: inherit;
+    font-size: 0.9rem;
+}
+
+.admin-day-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    flex-wrap: wrap;
+}
+
+.btn-admin-warn {
+    min-height: 42px;
+    padding: 0.55rem 0.95rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid #D97706;
+    background-color: #FEF3C7;
+    color: #92400E;
+    font-family: inherit;
+    font-size: 0.85rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 140ms var(--ease-ui), color 140ms var(--ease-ui);
+}
+
+.btn-admin-warn:hover:not(:disabled) {
+    background-color: #D97706;
+    color: #FFFFFF;
+}
+
+.btn-admin-danger {
+    min-height: 42px;
+    padding: 0.55rem 1.05rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--danger);
+    background-color: var(--danger);
+    color: #FFFFFF;
+    font-family: inherit;
+    font-size: 0.88rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.btn-admin-danger:hover:not(:disabled) {
+    background-color: #991B1B;
+}
+
+.admin-slot-section {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+.admin-slot-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+}
+
+.admin-slots-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.swatch-unavailable {
+    background-color: #FEF3C7;
+    border-color: #D97706;
+}
+
+.slot-card.slot-unavailable {
+    background-color: #FFFBEB;
+    border-color: #F59E0B;
+    color: #92400E;
+}
+
+.slot-card.slot-unavailable .slot-status {
+    color: #B45309;
+    font-weight: 700;
+}
+
+.slot-card.slot-unavailable .slot-bar {
+    background-color: #F59E0B;
+}
+
+.slot-card.slot-unavailable:not(:disabled):hover {
+    background-color: #FEF3C7;
+    border-color: #D97706;
+}
+
+.admin-blocked-list-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border);
+}
+
+.admin-blocked-list {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    max-height: 220px;
+    overflow-y: auto;
+}
+
+.admin-blocked-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.55rem 0.8rem;
+    background-color: #FFFBEB;
+    border: 1px solid #FDE68A;
+    border-radius: var(--radius-sm);
+    font-size: 0.84rem;
+    flex-wrap: wrap;
+}
+
+.admin-blocked-meta {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+}
+
+.admin-blocked-reason {
+    color: var(--text-muted);
+    font-size: 0.8rem;
+}
+
+.admin-blocked-empty {
+    color: var(--text-muted);
+    font-size: 0.85rem;
+    padding: 0.5rem 0;
+}
+
+.status-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.2rem 0.55rem;
+    border-radius: 999px;
+    font-size: 0.74rem;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.status-pill-scheduled {
+    background-color: var(--success-bg);
+    color: var(--success);
+    border: 1px solid var(--success-border);
+}
+
+.status-pill-rescheduled {
+    background-color: var(--sti-blue-soft);
+    color: var(--sti-blue-dark);
+    border: 1px solid #BFDBFE;
+}
+
+.status-pill-declined {
+    background-color: var(--danger-bg);
+    color: var(--danger);
+    border: 1px solid var(--danger-border);
+}
+
+.status-note {
+    display: block;
+    margin-top: 0.2rem;
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    max-width: 200px;
+}
+
+.row-actions-group {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+}
+
+.btn-reschedule-row {
+    min-height: 36px;
+    padding: 0.35rem 0.75rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--sti-blue);
+    background-color: var(--sti-blue-soft);
+    color: var(--sti-blue-dark);
+    font-family: inherit;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 140ms var(--ease-ui), color 140ms var(--ease-ui);
+}
+
+.btn-reschedule-row:hover {
+    background-color: var(--sti-blue);
+    color: #FFFFFF;
+}
+
+.btn-decline-row {
+    min-height: 36px;
+    padding: 0.35rem 0.75rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid #F59E0B;
+    background-color: #FFFBEB;
+    color: #B45309;
+    font-family: inherit;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 140ms var(--ease-ui), color 140ms var(--ease-ui);
+}
+
+.btn-decline-row:hover {
+    background-color: #D97706;
+    color: #FFFFFF;
+    border-color: #D97706;
+}
+
+.modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    background-color: rgba(15, 23, 42, 0.55);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+}
+
+.modal-card {
+    width: 100%;
+    max-width: 460px;
+    background-color: var(--surface);
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--border);
+    box-shadow: 0 18px 40px rgba(15, 23, 42, 0.25);
+    padding: 1.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    max-height: 92vh;
+    overflow-y: auto;
+}
+
+.modal-card-wide {
+    max-width: 620px;
+}
+
+.modal-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+}
+
+.modal-header h2 {
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: var(--sti-blue-dark);
+}
+
+.modal-close-btn {
+    width: 34px;
+    height: 34px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 1.4rem;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.modal-close-btn:hover {
+    background-color: var(--surface-subtle);
+    color: var(--text-main);
+}
+
+.modal-summary {
+    font-size: 0.875rem;
+    color: var(--text-secondary);
+    background-color: var(--surface-subtle);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 0.7rem 0.85rem;
+}
+
+.modal-form {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+
+.modal-grid-two {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.85rem;
+}
+
+.modal-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.65rem;
+    margin-top: 0.25rem;
+}
+
+@media (max-width: 1024px) {
+    .admin-unavailability-controls {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 768px) {
+    .admin-panel {
+        padding: 1.15rem;
+    }
+    .admin-unavailability-controls,
+    .modal-grid-two {
+        grid-template-columns: 1fr;
+    }
+    .admin-slots-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
 @media (max-width: 1024px) {
     .booking-workspace {
         grid-template-columns: 1fr;

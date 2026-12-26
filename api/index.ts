@@ -4,6 +4,9 @@ import crypto from "node:crypto";
 import path from "node:path";
 import QRCode from "qrcode";
 
+type UserRole = "student" | "admin";
+type AppointmentStatus = "Scheduled" | "Declined" | "Rescheduled";
+
 interface Appointment {
   id: number;
   fullName: string;
@@ -12,12 +15,27 @@ interface Appointment {
   reason: string;
   appointmentDate: string;
   timeSlot: string;
+  status: AppointmentStatus;
+  adminNote?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+interface UnavailableSlot {
+  id: number;
+  teacher: string;
+  date: string;
+  timeSlot: string;
+  reason: string;
+  createdBy: string;
   createdAt: string;
 }
 
 interface UserAccount {
   email: string;
   fullName: string;
+  role: UserRole;
+  skipTotp?: boolean;
   passwordSalt: string;
   passwordHash: string;
   totpSecret: string;
@@ -40,6 +58,7 @@ interface SessionPayload {
   sid: string;
   email: string;
   fullName: string;
+  role: UserRole;
   exp: number;
 }
 
@@ -105,11 +124,17 @@ const app = express();
 app.disable("x-powered-by");
 app.use(express.json({ limit: "16kb" }));
 
+const ADMIN_TEST_EMAIL = "admin.test@baliwag.sti.edu.ph";
+const ADMIN_TEST_PASSWORD = "AdminTest123!";
+const ADMIN_TEST_NAME = "Admin Test Account";
+
 const appointments: Appointment[] = [];
+const unavailableSlots: UnavailableSlot[] = [];
 const userStore = new Map<string, UserAccount>();
 const challengeStore = new Map<string, AuthChallenge>();
 const revokedSessionIds = new Set<string>();
 let nextId = 1;
+let nextUnavailableId = 1;
 
 function isBlank(value: unknown): boolean {
   return typeof value !== "string" || value.trim().length === 0;
@@ -406,6 +431,58 @@ function isValidIsoDate(dateStr: string): boolean {
   );
 }
 
+function getPhtOffsetDate(daysFromToday: number): string {
+  const future = new Date(Date.now() + daysFromToday * 24 * 60 * 60 * 1000);
+  return getPhtClockInfo(future).date;
+}
+
+function seedInitialData(): void {
+  const adminSalt = crypto.randomBytes(16).toString("hex");
+  const adminUser: UserAccount = {
+    email: ADMIN_TEST_EMAIL,
+    fullName: ADMIN_TEST_NAME,
+    role: "admin",
+    skipTotp: true,
+    passwordSalt: adminSalt,
+    passwordHash: hashPassword(ADMIN_TEST_PASSWORD, adminSalt),
+    totpSecret: encodeBase32(crypto.randomBytes(20)),
+    totpPaired: true,
+    failedPasswordAttempts: 0,
+    passwordLockedUntil: 0,
+    createdAt: new Date().toISOString(),
+  };
+  userStore.set(ADMIN_TEST_EMAIL, adminUser);
+
+  const tomorrow = getPhtOffsetDate(1);
+  const dayAfter = getPhtOffsetDate(2);
+  appointments.push(
+    {
+      id: nextId++,
+      fullName: "Juan Dela Cruz",
+      email: "delacruz.12345@baliwag.sti.edu.ph",
+      teacher: "Jayson Villafuerte",
+      reason: "Signing Clearance or Forms",
+      appointmentDate: tomorrow,
+      timeSlot: "10:00 AM",
+      status: "Scheduled",
+      createdAt: new Date().toISOString(),
+    },
+    {
+      id: nextId++,
+      fullName: "Maria Santos",
+      email: "santos.67890@baliwag.sti.edu.ph",
+      teacher: "Kar-el Paulino",
+      reason: "Recommendation Letters",
+      appointmentDate: dayAfter,
+      timeSlot: "2:00 PM",
+      status: "Scheduled",
+      createdAt: new Date().toISOString(),
+    }
+  );
+}
+
+seedInitialData();
+
 app.post("/api/auth/check-email", (req: Request, res: Response) => {
   const rawEmail = req.body?.email;
   if (isBlank(rawEmail)) {
@@ -484,6 +561,7 @@ app.post("/api/auth/register", async (req: Request, res: Response) => {
   const user: UserAccount = {
     email,
     fullName,
+    role: "student",
     passwordSalt,
     passwordHash,
     totpSecret,
@@ -559,6 +637,25 @@ app.post("/api/auth/login", async (req: Request, res: Response) => {
 
   user.failedPasswordAttempts = 0;
   user.passwordLockedUntil = 0;
+
+  if (user.skipTotp) {
+    const sessionPayload: SessionPayload = {
+      sid: crypto.randomBytes(16).toString("hex"),
+      email: user.email,
+      fullName: user.fullName,
+      role: user.role,
+      exp: now + SESSION_TTL_MS,
+    };
+    const token = signToken(sessionPayload);
+    res.json({
+      verified: true,
+      email: user.email,
+      fullName: user.fullName,
+      role: user.role,
+      token,
+    });
+    return;
+  }
 
   const challenge = createAuthChallenge(user);
 
@@ -699,6 +796,7 @@ app.post("/api/auth/challenge/verify", (req: Request, res: Response) => {
     sid: crypto.randomBytes(16).toString("hex"),
     email: user.email,
     fullName: user.fullName,
+    role: user.role,
     exp: now + SESSION_TTL_MS,
   };
   const token = signToken(sessionPayload);
@@ -707,6 +805,7 @@ app.post("/api/auth/challenge/verify", (req: Request, res: Response) => {
     verified: true,
     email: user.email,
     fullName: user.fullName,
+    role: user.role,
     token,
   });
 });
@@ -720,6 +819,7 @@ app.get("/api/auth/me", (req: Request, res: Response) => {
   res.json({
     email: session.email,
     fullName: session.fullName,
+    role: session.role,
   });
 });
 
@@ -851,8 +951,23 @@ app.post("/api/appointments", (req: Request, res: Response) => {
     return;
   }
 
+  const isUnavailable = unavailableSlots.some(
+    (entry) =>
+      entry.teacher === trimmedTeacher &&
+      entry.date === trimmedDate &&
+      entry.timeSlot.toLowerCase() === trimmedSlot.toLowerCase()
+  );
+
+  if (isUnavailable) {
+    res.status(409).json({
+      message: `${trimmedTeacher} is marked unavailable on ${trimmedDate} at ${trimmedSlot}. Please select another slot.`,
+    });
+    return;
+  }
+
   const isSlotTaken = appointments.some(
     (existing) =>
+      existing.status !== "Declined" &&
       existing.teacher === trimmedTeacher &&
       existing.appointmentDate === trimmedDate &&
       existing.timeSlot.toLowerCase() === trimmedSlot.toLowerCase()
@@ -873,11 +988,398 @@ app.post("/api/appointments", (req: Request, res: Response) => {
     reason: trimmedReason,
     appointmentDate: trimmedDate,
     timeSlot: trimmedSlot,
+    status: "Scheduled",
     createdAt: new Date().toISOString(),
   };
 
   appointments.push(saved);
   res.status(201).json(saved);
+});
+
+app.get("/api/unavailable", (req: Request, res: Response) => {
+  const session = getVerifiedSession(req);
+  if (!session) {
+    res.status(401).json({
+      message: "Sign in with your STI eLMS account to view availability.",
+    });
+    return;
+  }
+
+  const sorted = [...unavailableSlots].sort((a, b) => {
+    const dateCompare = a.date.localeCompare(b.date);
+    if (dateCompare !== 0) {
+      return dateCompare;
+    }
+    const teacherCompare = a.teacher.localeCompare(b.teacher);
+    if (teacherCompare !== 0) {
+      return teacherCompare;
+    }
+    const slotA =
+      SLOT_MINUTES_MAP[a.timeSlot as (typeof ALLOWED_TIME_SLOTS)[number]] ?? 0;
+    const slotB =
+      SLOT_MINUTES_MAP[b.timeSlot as (typeof ALLOWED_TIME_SLOTS)[number]] ?? 0;
+    return slotA - slotB;
+  });
+
+  res.json(sorted);
+});
+
+app.post("/api/unavailable", (req: Request, res: Response) => {
+  const session = getVerifiedSession(req);
+  if (!session) {
+    res.status(401).json({ message: "Sign in required." });
+    return;
+  }
+  if (session.role !== "admin") {
+    res.status(403).json({
+      message: "Only admin accounts can manage faculty unavailability.",
+    });
+    return;
+  }
+
+  const body = req.body ?? {};
+  const { teacher, date, timeSlot, timeSlots, reason } = body as {
+    teacher?: unknown;
+    date?: unknown;
+    timeSlot?: unknown;
+    timeSlots?: unknown;
+    reason?: unknown;
+  };
+
+  if (isBlank(teacher) || isBlank(date)) {
+    res.status(400).json({ message: "Teacher and date are required." });
+    return;
+  }
+
+  const trimmedTeacher = (teacher as string).trim();
+  if (
+    !ALLOWED_TEACHERS.includes(
+      trimmedTeacher as (typeof ALLOWED_TEACHERS)[number]
+    )
+  ) {
+    res.status(400).json({ message: "Please select a valid faculty teacher." });
+    return;
+  }
+
+  const trimmedDate = (date as string).trim();
+  if (!isValidIsoDate(trimmedDate)) {
+    res.status(400).json({ message: "Invalid date format." });
+    return;
+  }
+
+  const phtNow = getPhtClockInfo();
+  if (trimmedDate < phtNow.date) {
+    res.status(400).json({
+      message: `Cannot mark a past date unavailable. Today in PHT is ${phtNow.date}.`,
+    });
+    return;
+  }
+
+  let requestedSlots: string[] = [];
+  if (Array.isArray(timeSlots) && timeSlots.length > 0) {
+    requestedSlots = timeSlots
+      .filter((item): item is string => typeof item === "string")
+      .map((item) => item.trim());
+  } else if (!isBlank(timeSlot)) {
+    requestedSlots = [(timeSlot as string).trim()];
+  }
+
+  if (requestedSlots.length === 0) {
+    res
+      .status(400)
+      .json({ message: "Select at least one time slot to mark unavailable." });
+    return;
+  }
+
+  for (const slot of requestedSlots) {
+    if (
+      !ALLOWED_TIME_SLOTS.includes(slot as (typeof ALLOWED_TIME_SLOTS)[number])
+    ) {
+      res.status(400).json({ message: `Invalid time slot: ${slot}.` });
+      return;
+    }
+  }
+
+  const trimmedReason =
+    typeof reason === "string" && reason.trim().length > 0
+      ? reason.trim().slice(0, 140)
+      : "Marked unavailable by admin";
+
+  const added: UnavailableSlot[] = [];
+  for (const slot of requestedSlots) {
+    const alreadyExists = unavailableSlots.some(
+      (entry) =>
+        entry.teacher === trimmedTeacher &&
+        entry.date === trimmedDate &&
+        entry.timeSlot.toLowerCase() === slot.toLowerCase()
+    );
+    if (alreadyExists) {
+      continue;
+    }
+    const created: UnavailableSlot = {
+      id: nextUnavailableId++,
+      teacher: trimmedTeacher,
+      date: trimmedDate,
+      timeSlot: slot,
+      reason: trimmedReason,
+      createdBy: session.email,
+      createdAt: new Date().toISOString(),
+    };
+    unavailableSlots.push(created);
+    added.push(created);
+  }
+
+  if (added.length === 0) {
+    res.status(409).json({
+      message: `${trimmedTeacher} is already marked unavailable for the selected slot(s) on ${trimmedDate}.`,
+    });
+    return;
+  }
+
+  res.status(201).json({
+    message: `Marked ${added.length} slot(s) unavailable for ${trimmedTeacher} on ${trimmedDate}.`,
+    added,
+  });
+});
+
+app.delete("/api/unavailable/:id", (req: Request, res: Response) => {
+  const session = getVerifiedSession(req);
+  if (!session) {
+    res.status(401).json({ message: "Sign in required." });
+    return;
+  }
+  if (session.role !== "admin") {
+    res.status(403).json({
+      message: "Only admin accounts can remove unavailability blocks.",
+    });
+    return;
+  }
+
+  const rawId = req.params.id;
+  const id = Number(rawId);
+  const index = Number.isInteger(id)
+    ? unavailableSlots.findIndex((entry) => entry.id === id)
+    : -1;
+
+  if (index === -1) {
+    res.status(404).json({
+      message: `Unavailability record with ID ${rawId} was not found.`,
+    });
+    return;
+  }
+
+  unavailableSlots.splice(index, 1);
+  res.json({ message: "Unavailability block removed." });
+});
+
+app.delete("/api/unavailable", (req: Request, res: Response) => {
+  const session = getVerifiedSession(req);
+  if (!session) {
+    res.status(401).json({ message: "Sign in required." });
+    return;
+  }
+  if (session.role !== "admin") {
+    res.status(403).json({
+      message: "Only admin accounts can clear unavailability blocks.",
+    });
+    return;
+  }
+
+  const teacher =
+    typeof req.query.teacher === "string" ? req.query.teacher.trim() : "";
+  const date = typeof req.query.date === "string" ? req.query.date.trim() : "";
+
+  if (!teacher || !date) {
+    res
+      .status(400)
+      .json({ message: "Teacher and date query parameters are required." });
+    return;
+  }
+
+  let removedCount = 0;
+  for (let i = unavailableSlots.length - 1; i >= 0; i--) {
+    if (
+      unavailableSlots[i].teacher === teacher &&
+      unavailableSlots[i].date === date
+    ) {
+      unavailableSlots.splice(i, 1);
+      removedCount += 1;
+    }
+  }
+
+  res.json({
+    message: `Cleared ${removedCount} unavailability block(s) for ${teacher} on ${date}.`,
+    removedCount,
+  });
+});
+
+app.patch("/api/appointments/:id/decline", (req: Request, res: Response) => {
+  const session = getVerifiedSession(req);
+  if (!session) {
+    res.status(401).json({ message: "Sign in required." });
+    return;
+  }
+  if (session.role !== "admin") {
+    res.status(403).json({
+      message: "Only admin accounts can decline scheduled appointments.",
+    });
+    return;
+  }
+
+  const rawId = req.params.id;
+  const id = Number(rawId);
+  const appointment = Number.isInteger(id)
+    ? appointments.find((item) => item.id === id)
+    : undefined;
+
+  if (!appointment) {
+    res
+      .status(404)
+      .json({ message: `Appointment with ID ${rawId} was not found.` });
+    return;
+  }
+
+  const rawNote = req.body?.reason ?? req.body?.adminNote;
+  const note =
+    typeof rawNote === "string" && rawNote.trim().length > 0
+      ? rawNote.trim().slice(0, 200)
+      : "Declined by admin";
+
+  appointment.status = "Declined";
+  appointment.adminNote = note;
+  appointment.updatedAt = new Date().toISOString();
+
+  res.json(appointment);
+});
+
+app.patch("/api/appointments/:id/reschedule", (req: Request, res: Response) => {
+  const session = getVerifiedSession(req);
+  if (!session) {
+    res.status(401).json({ message: "Sign in required." });
+    return;
+  }
+  if (session.role !== "admin") {
+    res.status(403).json({
+      message: "Only admin accounts can reschedule appointments.",
+    });
+    return;
+  }
+
+  const rawId = req.params.id;
+  const id = Number(rawId);
+  const appointment = Number.isInteger(id)
+    ? appointments.find((item) => item.id === id)
+    : undefined;
+
+  if (!appointment) {
+    res
+      .status(404)
+      .json({ message: `Appointment with ID ${rawId} was not found.` });
+    return;
+  }
+
+  const body = req.body ?? {};
+  const { appointmentDate, timeSlot, teacher, adminNote } = body as {
+    appointmentDate?: unknown;
+    timeSlot?: unknown;
+    teacher?: unknown;
+    adminNote?: unknown;
+  };
+
+  if (isBlank(appointmentDate) || isBlank(timeSlot)) {
+    res.status(400).json({
+      message: "New appointment date and time slot are required.",
+    });
+    return;
+  }
+
+  const resolvedTeacher = !isBlank(teacher)
+    ? (teacher as string).trim()
+    : appointment.teacher;
+
+  if (
+    !ALLOWED_TEACHERS.includes(
+      resolvedTeacher as (typeof ALLOWED_TEACHERS)[number]
+    )
+  ) {
+    res.status(400).json({ message: "Please select a valid faculty teacher." });
+    return;
+  }
+
+  const trimmedDate = (appointmentDate as string).trim();
+  if (!isValidIsoDate(trimmedDate)) {
+    res.status(400).json({ message: "Invalid appointment date format." });
+    return;
+  }
+
+  const phtNow = getPhtClockInfo();
+  if (trimmedDate < phtNow.date) {
+    res.status(400).json({
+      message: `Cannot reschedule to a past date. Today in PHT is ${phtNow.date}.`,
+    });
+    return;
+  }
+
+  const trimmedSlot = (timeSlot as string).trim();
+  if (
+    !ALLOWED_TIME_SLOTS.includes(
+      trimmedSlot as (typeof ALLOWED_TIME_SLOTS)[number]
+    )
+  ) {
+    res.status(400).json({ message: "Please select a valid time slot." });
+    return;
+  }
+
+  const slotMinutes =
+    SLOT_MINUTES_MAP[trimmedSlot as (typeof ALLOWED_TIME_SLOTS)[number]];
+  if (trimmedDate === phtNow.date && slotMinutes <= phtNow.minutesSinceMidnight) {
+    res.status(400).json({
+      message: `Cannot reschedule to ${trimmedSlot} because it is already ${phtNow.formattedTime} PHT.`,
+    });
+    return;
+  }
+
+  const isUnavailable = unavailableSlots.some(
+    (entry) =>
+      entry.teacher === resolvedTeacher &&
+      entry.date === trimmedDate &&
+      entry.timeSlot.toLowerCase() === trimmedSlot.toLowerCase()
+  );
+  if (isUnavailable) {
+    res.status(409).json({
+      message: `${resolvedTeacher} is marked unavailable on ${trimmedDate} at ${trimmedSlot}.`,
+    });
+    return;
+  }
+
+  const isSlotTaken = appointments.some(
+    (existing) =>
+      existing.id !== appointment.id &&
+      existing.status !== "Declined" &&
+      existing.teacher === resolvedTeacher &&
+      existing.appointmentDate === trimmedDate &&
+      existing.timeSlot.toLowerCase() === trimmedSlot.toLowerCase()
+  );
+  if (isSlotTaken) {
+    res.status(409).json({
+      message: `${resolvedTeacher} already has a booking on ${trimmedDate} at ${trimmedSlot}.`,
+    });
+    return;
+  }
+
+  const note =
+    typeof adminNote === "string" && adminNote.trim().length > 0
+      ? adminNote.trim().slice(0, 200)
+      : `Rescheduled from ${appointment.appointmentDate} ${appointment.timeSlot}`;
+
+  appointment.teacher = resolvedTeacher;
+  appointment.appointmentDate = trimmedDate;
+  appointment.timeSlot = trimmedSlot;
+  appointment.status = "Rescheduled";
+  appointment.adminNote = note;
+  appointment.updatedAt = new Date().toISOString();
+
+  res.json(appointment);
 });
 
 app.delete("/api/appointments/:id", (req: Request, res: Response) => {
@@ -903,7 +1405,7 @@ app.delete("/api/appointments/:id", (req: Request, res: Response) => {
     return;
   }
 
-  if (appointments[index].email !== session.email) {
+  if (session.role !== "admin" && appointments[index].email !== session.email) {
     res.status(403).json({
       message:
         "You can only cancel appointments booked under your verified STI eLMS email.",
