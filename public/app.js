@@ -1,4 +1,5 @@
 const API_APPOINTMENTS_URL = "/api/appointments";
+const API_UNAVAILABLE_URL = "/api/unavailable";
 const API_TIME_URL = "/api/time";
 const API_CHECK_EMAIL_URL = "/api/auth/check-email";
 const API_REGISTER_URL = "/api/auth/register";
@@ -6,6 +7,19 @@ const API_LOGIN_URL = "/api/auth/login";
 const API_RESET_PW_URL = "/api/auth/reset-password";
 const API_CHALLENGE_VERIFY_URL = "/api/auth/challenge/verify";
 const API_LOGOUT_URL = "/api/auth/logout";
+
+const ADMIN_TEST_EMAIL = "admin.test@baliwag.sti.edu.ph";
+const ADMIN_TEST_PASSWORD = "AdminTest123!";
+const ALL_TIME_SLOTS = [
+    "9:00 AM",
+    "10:00 AM",
+    "11:00 AM",
+    "12:00 PM",
+    "1:00 PM",
+    "2:00 PM",
+    "3:00 PM",
+    "4:00 PM",
+];
 
 const PHT_TIME_ZONE = "Asia/Manila";
 const MORNING_SLOTS = ["9:00 AM", "10:00 AM", "11:00 AM", "12:00 PM"];
@@ -112,11 +126,43 @@ const filterTabs = Array.from(document.querySelectorAll(".filter-tab"));
 const scheduleSearchInput = document.getElementById("scheduleSearchInput");
 const alertBox = document.getElementById("alertBox");
 
+const navAdminLink = document.getElementById("navAdminLink");
+const adminConsoleSection = document.getElementById("adminConsoleSection");
+const adminUnavailableTeacher = document.getElementById("adminUnavailableTeacher");
+const adminUnavailableDate = document.getElementById("adminUnavailableDate");
+const adminUnavailableReason = document.getElementById("adminUnavailableReason");
+const adminBlockDayBtn = document.getElementById("adminBlockDayBtn");
+const adminClearDayBtn = document.getElementById("adminClearDayBtn");
+const adminUnavailableSlotsGrid = document.getElementById("adminUnavailableSlotsGrid");
+const adminUnavailableCount = document.getElementById("adminUnavailableCount");
+const adminUnavailableList = document.getElementById("adminUnavailableList");
+
+const declineModal = document.getElementById("declineModal");
+const declineModalSummary = document.getElementById("declineModalSummary");
+const declineModalForm = document.getElementById("declineModalForm");
+const declineReasonInput = document.getElementById("declineReasonInput");
+const confirmDeclineBtn = document.getElementById("confirmDeclineBtn");
+
+const rescheduleModal = document.getElementById("rescheduleModal");
+const rescheduleModalSummary = document.getElementById("rescheduleModalSummary");
+const rescheduleModalForm = document.getElementById("rescheduleModalForm");
+const rescheduleTeacherSelect = document.getElementById("rescheduleTeacherSelect");
+const rescheduleDateInput = document.getElementById("rescheduleDateInput");
+const rescheduleSlotsGrid = document.getElementById("rescheduleSlotsGrid");
+const rescheduleNoteInput = document.getElementById("rescheduleNoteInput");
+const rescheduleModalError = document.getElementById("rescheduleModalError");
+const confirmRescheduleBtn = document.getElementById("confirmRescheduleBtn");
+
 let allAppointments = [];
+let allUnavailableSlots = [];
 let authToken = "";
 let verifiedEmail = "";
+let userRole = "student";
 let gateEmail = "";
 let challengeToken = "";
+let pendingDeclineId = null;
+let pendingRescheduleAppt = null;
+let rescheduleSelectedSlot = "";
 
 let serverClockOffsetMs = 0;
 let phtClockTickerId = null;
@@ -268,6 +314,41 @@ document.getElementById("optCreateAccount").addEventListener("click", () => {
     showAuthStep("register");
     registerNameInput.focus();
 });
+
+async function signInAsAdminTestAccount() {
+    signInOptionsMenu.classList.add("hidden");
+    setInlineError(authEmailError, gateEmailInput, "");
+    try {
+        const response = await fetch(API_LOGIN_URL, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                email: ADMIN_TEST_EMAIL,
+                password: ADMIN_TEST_PASSWORD,
+            }),
+        });
+        const data = await response.json();
+        if (!response.ok || !data.verified || !data.token) {
+            setInlineError(
+                authEmailError,
+                gateEmailInput,
+                data.message || "Unable to sign in with the admin test account."
+            );
+            return;
+        }
+        gateEmail = data.email;
+        await completeSignIn(data);
+    } catch {
+        setInlineError(
+            authEmailError,
+            gateEmailInput,
+            "Network error while signing in as Admin Test Account."
+        );
+    }
+}
+
+document.getElementById("optAdminTestSignIn").addEventListener("click", signInAsAdminTestAccount);
+document.getElementById("quickAdminSignInLink").addEventListener("click", signInAsAdminTestAccount);
 
 document.getElementById("goToRegisterBtn").addEventListener("click", () => {
     registerHintText.textContent =
@@ -459,6 +540,10 @@ passwordStepForm.addEventListener("submit", async (event) => {
         }
 
         gatePasswordInput.value = "";
+        if (data.verified && data.token) {
+            await completeSignIn(data);
+            return;
+        }
         enterAuthenticatorStep(data);
     } catch {
         setInlineError(
@@ -675,24 +760,37 @@ async function completeSignIn(data) {
     challengeToken = "";
     authToken = data.token;
     verifiedEmail = data.email;
+    userRole = data.role === "admin" ? "admin" : "student";
 
     fullNameInput.value = data.fullName || "";
     emailInput.value = verifiedEmail;
     verifiedEmailText.textContent = verifiedEmail;
-    headerAuthStatus.textContent = "eLMS Signed In";
+    headerAuthStatus.textContent =
+        userRole === "admin" ? "Admin Test Account" : "eLMS Signed In";
     headerAuthStatus.className = "status-text status-verified";
+
+    const isAdmin = userRole === "admin";
+    adminConsoleSection.classList.toggle("hidden", !isAdmin);
+    navAdminLink.classList.toggle("hidden", !isAdmin);
 
     showView("app");
 
     await syncServerClock();
     setDefaultDateToToday();
+    if (isAdmin) {
+        const pht = getPhtNow();
+        adminUnavailableDate.min = pht.date;
+        adminUnavailableDate.value = pht.date;
+    }
     renderSlots();
     updateSummary();
     startPhtClockTicker();
-    await fetchAppointments();
+    await Promise.all([fetchAppointments(), fetchUnavailableSlots()]);
 
     showAlert(
-        `Signed in as ${verifiedEmail}. Choose a faculty teacher and consultation schedule below.`,
+        isAdmin
+            ? `Signed in as Admin Test Account (${verifiedEmail}). Manage faculty unavailability, decline, or reschedule meetings below.`
+            : `Signed in as ${verifiedEmail}. Choose a faculty teacher and consultation schedule below.`,
         "success"
     );
 }
@@ -719,8 +817,14 @@ async function signOutUser() {
 
     authToken = "";
     verifiedEmail = "";
+    userRole = "student";
     challengeToken = "";
     allAppointments = [];
+    allUnavailableSlots = [];
+    closeDeclineModal();
+    closeRescheduleModal();
+    adminConsoleSection.classList.add("hidden");
+    navAdminLink.classList.add("hidden");
     resetBookingSelections();
 
     gateEmailInput.value = gateEmail;
@@ -894,11 +998,18 @@ reasonOptions.forEach((option) => {
 
 quickSlotBtn.addEventListener("click", () => {
     const bookedSet = getBookedSlotsForCurrentSelection();
+    const unavailableSet = getUnavailableSlotsForTeacherDate(
+        selectedTeacher,
+        dateInput.value
+    );
     const chosenDate = dateInput.value;
     const pht = getPhtNow();
     const allSlots = [...MORNING_SLOTS, ...AFTERNOON_SLOTS];
     const openSlot = allSlots.find(
-        (slot) => !bookedSet.has(slot) && !isSlotPassed(slot, chosenDate, pht)
+        (slot) =>
+            !bookedSet.has(slot) &&
+            !unavailableSet.has(slot) &&
+            !isSlotPassed(slot, chosenDate, pht)
     );
     if (!openSlot) {
         showAlert(
@@ -948,7 +1059,8 @@ function selectTeacher(teacher) {
     reasonTabContainer.classList.remove("hidden");
 
     const bookedSet = getBookedSlotsForCurrentSelection();
-    if (selectedSlot && bookedSet.has(selectedSlot)) {
+    const unavailableSet = getUnavailableSlotsForTeacherDate(teacher, dateInput.value);
+    if (selectedSlot && (bookedSet.has(selectedSlot) || unavailableSet.has(selectedSlot))) {
         selectedSlot = "";
         timeSlotInput.value = "";
     }
@@ -978,19 +1090,40 @@ function getBookedSlotsForCurrentSelection() {
     }
 
     allAppointments.forEach((appt) => {
-        if (appt.teacher === selectedTeacher && appt.appointmentDate === chosenDate) {
+        if (
+            appt.status !== "Declined" &&
+            appt.teacher === selectedTeacher &&
+            appt.appointmentDate === chosenDate
+        ) {
             booked.add(appt.timeSlot);
         }
     });
     return booked;
 }
 
+function getUnavailableSlotsForTeacherDate(teacher, chosenDate) {
+    const blocked = new Map();
+    if (!teacher || !chosenDate) {
+        return blocked;
+    }
+    allUnavailableSlots.forEach((entry) => {
+        if (entry.teacher === teacher && entry.date === chosenDate) {
+            blocked.set(entry.timeSlot, entry);
+        }
+    });
+    return blocked;
+}
+
 function renderSlots() {
     const bookedSet = getBookedSlotsForCurrentSelection();
+    const unavailableMap = getUnavailableSlotsForTeacherDate(
+        selectedTeacher,
+        dateInput.value
+    );
     const pht = getPhtNow();
     const chosenDate = dateInput.value;
-    renderSlotGroup(morningSlotsGrid, MORNING_SLOTS, bookedSet, chosenDate, pht);
-    renderSlotGroup(afternoonSlotsGrid, AFTERNOON_SLOTS, bookedSet, chosenDate, pht);
+    renderSlotGroup(morningSlotsGrid, MORNING_SLOTS, bookedSet, unavailableMap, chosenDate, pht);
+    renderSlotGroup(afternoonSlotsGrid, AFTERNOON_SLOTS, bookedSet, unavailableMap, chosenDate, pht);
 
     const allSlots = [...MORNING_SLOTS, ...AFTERNOON_SLOTS];
     const allPassedToday =
@@ -1006,19 +1139,26 @@ function renderSlots() {
     }
 }
 
-function renderSlotGroup(container, slots, bookedSet, chosenDate, pht) {
+function renderSlotGroup(container, slots, bookedSet, unavailableMap, chosenDate, pht) {
     container.textContent = "";
 
     slots.forEach((slot) => {
         const isBooked = bookedSet.has(slot);
-        const isPassed = !isBooked && isSlotPassed(slot, chosenDate, pht);
-        const isDisabled = isBooked || isPassed;
+        const isUnavailable = !isBooked && unavailableMap.has(slot);
+        const isPassed = !isBooked && !isUnavailable && isSlotPassed(slot, chosenDate, pht);
+        const isDisabled = isBooked || isUnavailable || isPassed;
         const isSelected = !isDisabled && selectedSlot === slot;
 
         const button = document.createElement("button");
         button.type = "button";
         if (isPassed) {
             button.className = "slot-card slot-passed";
+        } else if (isUnavailable) {
+            button.className = "slot-card slot-unavailable";
+            const reason = unavailableMap.get(slot)?.reason;
+            if (reason) {
+                button.title = reason;
+            }
         } else if (isSelected) {
             button.className = "slot-card selected";
         } else {
@@ -1035,6 +1175,8 @@ function renderSlotGroup(container, slots, bookedSet, chosenDate, pht) {
         statusSpan.className = "slot-status";
         statusSpan.textContent = isBooked
             ? "Booked"
+            : isUnavailable
+            ? "Unavailable"
             : isPassed
             ? "Passed"
             : isSelected
@@ -1120,8 +1262,39 @@ async function fetchAppointments() {
         allAppointments = await response.json();
         renderAppointments();
         renderSlots();
+        if (userRole === "admin") {
+            renderAdminUnavailableSlots();
+        }
     } catch {
         showAlert("Unable to load scheduled appointments from server.", "error");
+    }
+}
+
+async function fetchUnavailableSlots() {
+    if (!authToken) {
+        return;
+    }
+    try {
+        const response = await fetch(API_UNAVAILABLE_URL, {
+            headers: {
+                Authorization: `Bearer ${authToken}`,
+            },
+        });
+        if (response.status === 401) {
+            await signOutUser();
+            return;
+        }
+        if (!response.ok) {
+            throw new Error("Failed to load unavailability.");
+        }
+        allUnavailableSlots = await response.json();
+        renderSlots();
+        if (userRole === "admin") {
+            renderAdminUnavailableSlots();
+            renderAdminUnavailableList();
+        }
+    } catch {
+        showAlert("Unable to load unavailability schedule from server.", "error");
     }
 }
 
@@ -1134,7 +1307,8 @@ function renderAppointments() {
             appt.fullName.toLowerCase().includes(searchQuery) ||
             appt.email.toLowerCase().includes(searchQuery) ||
             appt.teacher.toLowerCase().includes(searchQuery) ||
-            appt.reason.toLowerCase().includes(searchQuery);
+            appt.reason.toLowerCase().includes(searchQuery) ||
+            (appt.status || "Scheduled").toLowerCase().includes(searchQuery);
         return matchesTeacher && matchesSearch;
     });
 
@@ -1144,7 +1318,7 @@ function renderAppointments() {
     if (filtered.length === 0) {
         const emptyRow = document.createElement("tr");
         const emptyCell = document.createElement("td");
-        emptyCell.colSpan = 8;
+        emptyCell.colSpan = 9;
         emptyCell.className = "empty-state";
         emptyCell.textContent =
             allAppointments.length === 0
@@ -1157,6 +1331,7 @@ function renderAppointments() {
 
     filtered.forEach((appt) => {
         const row = document.createElement("tr");
+        const status = appt.status || "Scheduled";
 
         const idCell = document.createElement("td");
         idCell.textContent = `#${appt.id}`;
@@ -1184,14 +1359,51 @@ function renderAppointments() {
         slotCell.className = "mono-text";
         slotCell.textContent = appt.timeSlot;
 
+        const statusCell = document.createElement("td");
+        const pill = document.createElement("span");
+        pill.className = `status-pill status-pill-${status.toLowerCase()}`;
+        pill.textContent = status;
+        statusCell.appendChild(pill);
+        if (appt.adminNote) {
+            const noteSpan = document.createElement("span");
+            noteSpan.className = "status-note";
+            noteSpan.textContent = appt.adminNote;
+            statusCell.appendChild(noteSpan);
+        }
+
         const actionCell = document.createElement("td");
         actionCell.className = "col-action";
-        const cancelBtn = document.createElement("button");
-        cancelBtn.type = "button";
-        cancelBtn.className = "btn-cancel-row";
-        cancelBtn.textContent = "Cancel";
-        cancelBtn.addEventListener("click", () => cancelAppointment(appt.id));
-        actionCell.appendChild(cancelBtn);
+        const actionsGroup = document.createElement("div");
+        actionsGroup.className = "row-actions-group";
+
+        if (userRole === "admin") {
+            const rescheduleBtn = document.createElement("button");
+            rescheduleBtn.type = "button";
+            rescheduleBtn.className = "btn-reschedule-row";
+            rescheduleBtn.textContent = "Reschedule";
+            rescheduleBtn.addEventListener("click", () => openRescheduleModal(appt));
+            actionsGroup.appendChild(rescheduleBtn);
+
+            if (status !== "Declined") {
+                const declineBtn = document.createElement("button");
+                declineBtn.type = "button";
+                declineBtn.className = "btn-decline-row";
+                declineBtn.textContent = "Decline";
+                declineBtn.addEventListener("click", () => openDeclineModal(appt));
+                actionsGroup.appendChild(declineBtn);
+            }
+        }
+
+        if (userRole === "admin" || appt.email === verifiedEmail) {
+            const cancelBtn = document.createElement("button");
+            cancelBtn.type = "button";
+            cancelBtn.className = "btn-cancel-row";
+            cancelBtn.textContent = "Cancel";
+            cancelBtn.addEventListener("click", () => cancelAppointment(appt.id));
+            actionsGroup.appendChild(cancelBtn);
+        }
+
+        actionCell.appendChild(actionsGroup);
 
         row.appendChild(idCell);
         row.appendChild(nameCell);
@@ -1200,6 +1412,7 @@ function renderAppointments() {
         row.appendChild(reasonCell);
         row.appendChild(dateCell);
         row.appendChild(slotCell);
+        row.appendChild(statusCell);
         row.appendChild(actionCell);
 
         tableBody.appendChild(row);
@@ -1328,3 +1541,494 @@ function showAlert(message, type) {
         alertBox.classList.add("hidden");
     }, 6000);
 }
+
+/* ---------------- Admin Unavailability Console ---------------- */
+
+adminUnavailableTeacher.addEventListener("change", renderAdminUnavailableSlots);
+adminUnavailableDate.addEventListener("change", () => {
+    const pht = getPhtNow();
+    adminUnavailableDate.min = pht.date;
+    if (adminUnavailableDate.value && adminUnavailableDate.value < pht.date) {
+        adminUnavailableDate.value = pht.date;
+        showAlert(`Past dates cannot be marked unavailable. Today in PHT is ${pht.date}.`, "error");
+    }
+    renderAdminUnavailableSlots();
+});
+
+function renderAdminUnavailableSlots() {
+    if (userRole !== "admin") {
+        return;
+    }
+    const teacher = adminUnavailableTeacher.value;
+    const chosenDate = adminUnavailableDate.value;
+    const pht = getPhtNow();
+    const unavailableMap = getUnavailableSlotsForTeacherDate(teacher, chosenDate);
+
+    const bookedBySlot = new Map();
+    allAppointments.forEach((appt) => {
+        if (
+            appt.status !== "Declined" &&
+            appt.teacher === teacher &&
+            appt.appointmentDate === chosenDate
+        ) {
+            bookedBySlot.set(appt.timeSlot, appt);
+        }
+    });
+
+    adminUnavailableSlotsGrid.textContent = "";
+
+    ALL_TIME_SLOTS.forEach((slot) => {
+        const blockedEntry = unavailableMap.get(slot);
+        const bookedAppt = bookedBySlot.get(slot);
+        const isPassed = isSlotPassed(slot, chosenDate, pht);
+
+        const button = document.createElement("button");
+        button.type = "button";
+
+        if (blockedEntry) {
+            button.className = "slot-card slot-unavailable";
+            button.title = blockedEntry.reason || "Click to restore open";
+        } else if (isPassed) {
+            button.className = "slot-card slot-passed";
+            button.disabled = true;
+        } else {
+            button.className = "slot-card";
+        }
+
+        const timeSpan = document.createElement("span");
+        timeSpan.className = "slot-time";
+        timeSpan.textContent = slot;
+
+        const statusSpan = document.createElement("span");
+        statusSpan.className = "slot-status";
+        if (blockedEntry) {
+            statusSpan.textContent = "Unavailable";
+        } else if (bookedAppt) {
+            statusSpan.textContent = `Booked (#${bookedAppt.id})`;
+        } else if (isPassed) {
+            statusSpan.textContent = "Passed";
+        } else {
+            statusSpan.textContent = "Open";
+        }
+
+        const barSpan = document.createElement("span");
+        barSpan.className = "slot-bar";
+
+        button.appendChild(timeSpan);
+        button.appendChild(statusSpan);
+        button.appendChild(barSpan);
+
+        if (!isPassed || blockedEntry) {
+            button.addEventListener("click", () => {
+                if (blockedEntry) {
+                    removeUnavailableSlot(blockedEntry.id);
+                } else {
+                    markSlotsUnavailable(teacher, chosenDate, [slot]);
+                }
+            });
+        }
+
+        adminUnavailableSlotsGrid.appendChild(button);
+    });
+}
+
+function renderAdminUnavailableList() {
+    adminUnavailableCount.textContent = `${allUnavailableSlots.length} Blocked`;
+    adminUnavailableList.textContent = "";
+
+    if (allUnavailableSlots.length === 0) {
+        const empty = document.createElement("li");
+        empty.className = "admin-blocked-empty";
+        empty.textContent = "No unavailable dates or time slots configured yet.";
+        adminUnavailableList.appendChild(empty);
+        return;
+    }
+
+    allUnavailableSlots.forEach((entry) => {
+        const li = document.createElement("li");
+        li.className = "admin-blocked-item";
+
+        const meta = document.createElement("div");
+        meta.className = "admin-blocked-meta";
+
+        const strong = document.createElement("strong");
+        strong.textContent = entry.teacher;
+
+        const when = document.createElement("span");
+        when.className = "mono-text";
+        when.textContent = `${entry.date} · ${entry.timeSlot}`;
+
+        meta.appendChild(strong);
+        meta.appendChild(when);
+
+        if (entry.reason) {
+            const reasonSpan = document.createElement("span");
+            reasonSpan.className = "admin-blocked-reason";
+            reasonSpan.textContent = `— ${entry.reason}`;
+            meta.appendChild(reasonSpan);
+        }
+
+        const removeBtn = document.createElement("button");
+        removeBtn.type = "button";
+        removeBtn.className = "btn-cancel-row";
+        removeBtn.textContent = "Remove";
+        removeBtn.addEventListener("click", () => removeUnavailableSlot(entry.id));
+
+        li.appendChild(meta);
+        li.appendChild(removeBtn);
+        adminUnavailableList.appendChild(li);
+    });
+}
+
+async function markSlotsUnavailable(teacher, chosenDate, slots) {
+    if (!authToken || userRole !== "admin") {
+        return;
+    }
+    const reason = adminUnavailableReason.value.trim();
+    try {
+        const response = await fetch(API_UNAVAILABLE_URL, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${authToken}`,
+            },
+            body: JSON.stringify({
+                teacher,
+                date: chosenDate,
+                timeSlots: slots,
+                reason: reason || undefined,
+            }),
+        });
+        const data = await response.json();
+        if (!response.ok) {
+            showAlert(data.message || "Could not mark slot unavailable.", "error");
+            return;
+        }
+        showAlert(data.message || "Slot marked unavailable.", "success");
+        await fetchUnavailableSlots();
+    } catch {
+        showAlert("Network error while updating unavailability.", "error");
+    }
+}
+
+async function removeUnavailableSlot(id) {
+    if (!authToken || userRole !== "admin") {
+        return;
+    }
+    try {
+        const response = await fetch(`${API_UNAVAILABLE_URL}/${id}`, {
+            method: "DELETE",
+            headers: {
+                Authorization: `Bearer ${authToken}`,
+            },
+        });
+        const data = await response.json();
+        if (!response.ok) {
+            showAlert(data.message || "Could not remove unavailability block.", "error");
+            return;
+        }
+        showAlert(data.message || "Slot reopened.", "success");
+        await fetchUnavailableSlots();
+    } catch {
+        showAlert("Network error while removing unavailability block.", "error");
+    }
+}
+
+adminBlockDayBtn.addEventListener("click", () => {
+    const teacher = adminUnavailableTeacher.value;
+    const chosenDate = adminUnavailableDate.value;
+    const pht = getPhtNow();
+    const eligibleSlots = ALL_TIME_SLOTS.filter(
+        (slot) => !isSlotPassed(slot, chosenDate, pht)
+    );
+    if (eligibleSlots.length === 0) {
+        showAlert("All slots for today (PHT) have already passed. Pick a future date.", "error");
+        return;
+    }
+    markSlotsUnavailable(teacher, chosenDate, eligibleSlots);
+});
+
+adminClearDayBtn.addEventListener("click", async () => {
+    if (!authToken || userRole !== "admin") {
+        return;
+    }
+    const teacher = adminUnavailableTeacher.value;
+    const chosenDate = adminUnavailableDate.value;
+    try {
+        const params = new URLSearchParams({ teacher, date: chosenDate });
+        const response = await fetch(`${API_UNAVAILABLE_URL}?${params.toString()}`, {
+            method: "DELETE",
+            headers: {
+                Authorization: `Bearer ${authToken}`,
+            },
+        });
+        const data = await response.json();
+        if (!response.ok) {
+            showAlert(data.message || "Could not clear day.", "error");
+            return;
+        }
+        showAlert(data.message || "Cleared day unavailability.", "success");
+        await fetchUnavailableSlots();
+    } catch {
+        showAlert("Network error while clearing day.", "error");
+    }
+});
+
+/* ---------------- Decline Modal ---------------- */
+
+function openDeclineModal(appt) {
+    pendingDeclineId = appt.id;
+    declineModalSummary.textContent = `#${appt.id} · ${appt.fullName} with ${appt.teacher} on ${appt.appointmentDate} at ${appt.timeSlot} (${appt.reason})`;
+    declineReasonInput.value = "";
+    declineModal.classList.remove("hidden");
+    declineReasonInput.focus();
+}
+
+function closeDeclineModal() {
+    pendingDeclineId = null;
+    declineModal.classList.add("hidden");
+}
+
+document.getElementById("closeDeclineModalBtn").addEventListener("click", closeDeclineModal);
+document.getElementById("cancelDeclineModalBtn").addEventListener("click", closeDeclineModal);
+declineModal.addEventListener("click", (event) => {
+    if (event.target === declineModal) {
+        closeDeclineModal();
+    }
+});
+
+declineModalForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (pendingDeclineId === null || !authToken) {
+        return;
+    }
+    confirmDeclineBtn.disabled = true;
+    confirmDeclineBtn.textContent = "Declining...";
+    try {
+        const response = await fetch(
+            `${API_APPOINTMENTS_URL}/${pendingDeclineId}/decline`,
+            {
+                method: "PATCH",
+                headers: {
+                    "Content-Type": "application/json",
+                    Authorization: `Bearer ${authToken}`,
+                },
+                body: JSON.stringify({
+                    reason: declineReasonInput.value.trim(),
+                }),
+            }
+        );
+        const data = await response.json();
+        if (!response.ok) {
+            showAlert(data.message || "Failed to decline appointment.", "error");
+            return;
+        }
+        closeDeclineModal();
+        showAlert(
+            `Declined appointment #${data.id} (${data.fullName} · ${data.appointmentDate} ${data.timeSlot}).`,
+            "success"
+        );
+        await fetchAppointments();
+    } catch {
+        showAlert("Network error while declining appointment.", "error");
+    } finally {
+        confirmDeclineBtn.disabled = false;
+        confirmDeclineBtn.textContent = "Confirm Decline";
+    }
+});
+
+/* ---------------- Reschedule Modal ---------------- */
+
+function openRescheduleModal(appt) {
+    pendingRescheduleAppt = appt;
+    rescheduleSelectedSlot = appt.timeSlot;
+    rescheduleModalSummary.textContent = `Current schedule: #${appt.id} · ${appt.fullName} with ${appt.teacher} on ${appt.appointmentDate} at ${appt.timeSlot}`;
+    rescheduleTeacherSelect.value = appt.teacher;
+
+    const pht = getPhtNow();
+    rescheduleDateInput.min = pht.date;
+    rescheduleDateInput.value =
+        appt.appointmentDate >= pht.date ? appt.appointmentDate : pht.date;
+    rescheduleNoteInput.value = "";
+    rescheduleModalError.textContent = "";
+    rescheduleModalError.classList.add("hidden");
+
+    renderRescheduleSlots();
+    rescheduleModal.classList.remove("hidden");
+}
+
+function closeRescheduleModal() {
+    pendingRescheduleAppt = null;
+    rescheduleSelectedSlot = "";
+    rescheduleModal.classList.add("hidden");
+}
+
+document.getElementById("closeRescheduleModalBtn").addEventListener("click", closeRescheduleModal);
+document.getElementById("cancelRescheduleModalBtn").addEventListener("click", closeRescheduleModal);
+rescheduleModal.addEventListener("click", (event) => {
+    if (event.target === rescheduleModal) {
+        closeRescheduleModal();
+    }
+});
+
+rescheduleTeacherSelect.addEventListener("change", () => {
+    rescheduleSelectedSlot = "";
+    renderRescheduleSlots();
+});
+
+rescheduleDateInput.addEventListener("change", () => {
+    const pht = getPhtNow();
+    rescheduleDateInput.min = pht.date;
+    if (rescheduleDateInput.value && rescheduleDateInput.value < pht.date) {
+        rescheduleDateInput.value = pht.date;
+    }
+    rescheduleSelectedSlot = "";
+    renderRescheduleSlots();
+});
+
+function renderRescheduleSlots() {
+    if (!pendingRescheduleAppt) {
+        return;
+    }
+    const teacher = rescheduleTeacherSelect.value;
+    const chosenDate = rescheduleDateInput.value;
+    const pht = getPhtNow();
+    const unavailableMap = getUnavailableSlotsForTeacherDate(teacher, chosenDate);
+
+    const bookedSet = new Set();
+    allAppointments.forEach((appt) => {
+        if (
+            appt.id !== pendingRescheduleAppt.id &&
+            appt.status !== "Declined" &&
+            appt.teacher === teacher &&
+            appt.appointmentDate === chosenDate
+        ) {
+            bookedSet.add(appt.timeSlot);
+        }
+    });
+
+    rescheduleSlotsGrid.textContent = "";
+
+    ALL_TIME_SLOTS.forEach((slot) => {
+        const isBooked = bookedSet.has(slot);
+        const isUnavailable = !isBooked && unavailableMap.has(slot);
+        const isPassed = !isBooked && !isUnavailable && isSlotPassed(slot, chosenDate, pht);
+        const isDisabled = isBooked || isUnavailable || isPassed;
+        const isSelected = !isDisabled && rescheduleSelectedSlot === slot;
+
+        const button = document.createElement("button");
+        button.type = "button";
+        if (isPassed) {
+            button.className = "slot-card slot-passed";
+        } else if (isUnavailable) {
+            button.className = "slot-card slot-unavailable";
+        } else if (isSelected) {
+            button.className = "slot-card selected";
+        } else {
+            button.className = "slot-card";
+        }
+        button.disabled = isDisabled;
+        button.setAttribute("aria-pressed", String(isSelected));
+
+        const timeSpan = document.createElement("span");
+        timeSpan.className = "slot-time";
+        timeSpan.textContent = slot;
+
+        const statusSpan = document.createElement("span");
+        statusSpan.className = "slot-status";
+        statusSpan.textContent = isBooked
+            ? "Booked"
+            : isUnavailable
+            ? "Unavailable"
+            : isPassed
+            ? "Passed"
+            : isSelected
+            ? "Selected"
+            : "Open";
+
+        const barSpan = document.createElement("span");
+        barSpan.className = "slot-bar";
+
+        button.appendChild(timeSpan);
+        button.appendChild(statusSpan);
+        button.appendChild(barSpan);
+
+        if (!isDisabled) {
+            button.addEventListener("click", () => {
+                rescheduleSelectedSlot = slot;
+                rescheduleModalError.classList.add("hidden");
+                renderRescheduleSlots();
+            });
+        }
+
+        rescheduleSlotsGrid.appendChild(button);
+    });
+}
+
+rescheduleModalForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!pendingRescheduleAppt || !authToken) {
+        return;
+    }
+
+    const teacher = rescheduleTeacherSelect.value;
+    const newDate = rescheduleDateInput.value;
+    const newSlot = rescheduleSelectedSlot;
+
+    if (!newDate || !newSlot) {
+        rescheduleModalError.textContent = "Please select a new date and an open time slot.";
+        rescheduleModalError.classList.remove("hidden");
+        return;
+    }
+
+    confirmRescheduleBtn.disabled = true;
+    confirmRescheduleBtn.textContent = "Saving...";
+    try {
+        const response = await fetch(
+            `${API_APPOINTMENTS_URL}/${pendingRescheduleAppt.id}/reschedule`,
+            {
+                method: "PATCH",
+                headers: {
+                    "Content-Type": "application/json",
+                    Authorization: `Bearer ${authToken}`,
+                },
+                body: JSON.stringify({
+                    teacher,
+                    appointmentDate: newDate,
+                    timeSlot: newSlot,
+                    adminNote: rescheduleNoteInput.value.trim() || undefined,
+                }),
+            }
+        );
+        const data = await response.json();
+        if (!response.ok) {
+            rescheduleModalError.textContent =
+                data.message || "Could not reschedule meeting.";
+            rescheduleModalError.classList.remove("hidden");
+            return;
+        }
+        closeRescheduleModal();
+        showAlert(
+            `Rescheduled appointment #${data.id} to ${data.teacher} on ${data.appointmentDate} at ${data.timeSlot}.`,
+            "success"
+        );
+        await fetchAppointments();
+    } catch {
+        rescheduleModalError.textContent = "Network error while saving new schedule.";
+        rescheduleModalError.classList.remove("hidden");
+    } finally {
+        confirmRescheduleBtn.disabled = false;
+        confirmRescheduleBtn.textContent = "Save New Schedule";
+    }
+});
+
+document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+        if (!declineModal.classList.contains("hidden")) {
+            closeDeclineModal();
+        }
+        if (!rescheduleModal.classList.contains("hidden")) {
+            closeRescheduleModal();
+        }
+    }
+});

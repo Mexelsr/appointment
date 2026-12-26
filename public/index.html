@@ -174,6 +174,9 @@
                             <p class="auth-inline-note">
                                 <button type="button" id="goToResetBtn" class="auth-link-btn">Can’t access your account?</button>
                             </p>
+                            <p class="auth-inline-note">
+                                Testing admin controls? <button type="button" id="quickAdminSignInLink" class="auth-link-btn">Sign in as Admin Test Account</button>
+                            </p>
                         </div>
 
                         <div class="auth-btn-row">
@@ -374,6 +377,10 @@
                     <strong>Create STI eLMS Portal Password</strong>
                     <span>First-time student setup for your STI eLMS account</span>
                 </button>
+                <button type="button" id="optAdminTestSignIn" class="auth-option-item">
+                    <strong>Admin Test Account (No Authenticator Required)</strong>
+                    <span>Sign in as admin.test@baliwag.sti.edu.ph to manage unavailability, decline, and reschedule meetings</span>
+                </button>
             </div>
         </div>
     </section>
@@ -387,6 +394,7 @@
                 </a>
 
                 <nav class="topbar-nav" aria-label="Primary navigation">
+                    <a href="#adminConsoleSection" id="navAdminLink" class="hidden">Admin Console</a>
                     <a href="#verificationSection">Account</a>
                     <a href="#facultySection">Teachers</a>
                     <a href="#scheduleSlotSection">Date &amp; Time</a>
@@ -416,6 +424,65 @@
             </section>
 
             <div id="alertBox" class="alert hidden" role="status" aria-live="polite"></div>
+
+            <section id="adminConsoleSection" class="admin-panel hidden" aria-label="Admin Schedule Management">
+                <div class="section-head">
+                    <div>
+                        <h2 class="section-title">Admin Console · Availability &amp; Schedule Control</h2>
+                        <p class="section-subtitle">Select dates and times when faculty are unavailable, or decline and reschedule meetings in the table below.</p>
+                    </div>
+                    <span class="inline-status inline-status-admin">Admin Test Account</span>
+                </div>
+
+                <div class="admin-unavailability-controls">
+                    <div class="field-group">
+                        <label for="adminUnavailableTeacher">Faculty Teacher</label>
+                        <select id="adminUnavailableTeacher">
+                            <option value="Jayson Villafuerte">Jayson Villafuerte</option>
+                            <option value="Kar-el Paulino">Kar-el Paulino</option>
+                            <option value="Jerome Ocampo">Jerome Ocampo</option>
+                        </select>
+                    </div>
+
+                    <div class="field-group">
+                        <label for="adminUnavailableDate">Date</label>
+                        <input type="date" id="adminUnavailableDate">
+                    </div>
+
+                    <div class="field-group admin-reason-field">
+                        <label for="adminUnavailableReason">Unavailability Note (Optional)</label>
+                        <input type="text" id="adminUnavailableReason" placeholder="e.g., Faculty meeting, Out of office" maxlength="140">
+                    </div>
+
+                    <div class="admin-day-actions">
+                        <button type="button" id="adminBlockDayBtn" class="btn-admin-warn">Mark Whole Day Unavailable</button>
+                        <button type="button" id="adminClearDayBtn" class="btn-sti-secondary">Clear Day</button>
+                    </div>
+                </div>
+
+                <div class="admin-slot-section">
+                    <div class="admin-slot-head">
+                        <h3 class="slot-period-label">Click any time slot to toggle Unavailable / Open</h3>
+                        <div class="slot-legend" aria-label="Admin slot legend">
+                            <span class="legend-item"><span class="legend-swatch swatch-open" aria-hidden="true"></span>Open</span>
+                            <span class="legend-item"><span class="legend-swatch swatch-unavailable" aria-hidden="true"></span>Unavailable</span>
+                            <span class="legend-item"><span class="legend-swatch swatch-booked" aria-hidden="true"></span>Booked</span>
+                            <span class="legend-item"><span class="legend-swatch swatch-passed" aria-hidden="true"></span>Passed</span>
+                        </div>
+                    </div>
+                    <div id="adminUnavailableSlotsGrid" class="slots-grid admin-slots-grid"></div>
+                </div>
+
+                <div class="admin-blocked-list-wrap">
+                    <div class="admin-slot-head">
+                        <h3 class="slot-period-label">Blocked Dates &amp; Time Slots</h3>
+                        <span id="adminUnavailableCount" class="schedule-count mono-text">0 Blocked</span>
+                    </div>
+                    <ul id="adminUnavailableList" class="admin-blocked-list">
+                        <li class="admin-blocked-empty">No unavailable dates or time slots configured yet.</li>
+                    </ul>
+                </div>
+            </section>
 
             <form id="bookingForm" class="booking-workspace" novalidate>
                 <div class="workspace-main">
@@ -552,6 +619,7 @@
                                 <span class="legend-item"><span class="legend-swatch swatch-open" aria-hidden="true"></span>Open</span>
                                 <span class="legend-item"><span class="legend-swatch swatch-selected" aria-hidden="true"></span>Selected</span>
                                 <span class="legend-item"><span class="legend-swatch swatch-booked" aria-hidden="true"></span>Booked</span>
+                                <span class="legend-item"><span class="legend-swatch swatch-unavailable" aria-hidden="true"></span>Unavailable</span>
                                 <span class="legend-item"><span class="legend-swatch swatch-passed" aria-hidden="true"></span>Passed</span>
                             </div>
                         </div>
@@ -645,18 +713,82 @@
                                 <th>Reason</th>
                                 <th>Date</th>
                                 <th>Time Slot</th>
+                                <th>Status</th>
                                 <th class="col-action">Action</th>
                             </tr>
                         </thead>
                         <tbody id="appointmentsTableBody">
                             <tr>
-                                <td colspan="8" class="empty-state">No consultations scheduled yet. Confirm your first booking above.</td>
+                                <td colspan="9" class="empty-state">No consultations scheduled yet. Confirm your first booking above.</td>
                             </tr>
                         </tbody>
                     </table>
                 </div>
             </section>
         </main>
+    </div>
+
+    <div id="declineModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="declineModalTitle">
+        <div class="modal-card">
+            <div class="modal-header">
+                <h2 id="declineModalTitle">Decline Scheduled Meeting</h2>
+                <button type="button" id="closeDeclineModalBtn" class="modal-close-btn" aria-label="Close modal">&times;</button>
+            </div>
+            <p id="declineModalSummary" class="modal-summary"></p>
+            <form id="declineModalForm" class="modal-form" novalidate>
+                <div class="field-group">
+                    <label for="declineReasonInput">Reason for declining (optional)</label>
+                    <input type="text" id="declineReasonInput" placeholder="e.g., Faculty conflict, please rebook" maxlength="200">
+                </div>
+                <div class="modal-actions">
+                    <button type="button" id="cancelDeclineModalBtn" class="btn-sti-secondary">Keep Schedule</button>
+                    <button type="submit" id="confirmDeclineBtn" class="btn-admin-danger">Confirm Decline</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div id="rescheduleModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="rescheduleModalTitle">
+        <div class="modal-card modal-card-wide">
+            <div class="modal-header">
+                <h2 id="rescheduleModalTitle">Change Meeting Schedule</h2>
+                <button type="button" id="closeRescheduleModalBtn" class="modal-close-btn" aria-label="Close modal">&times;</button>
+            </div>
+            <p id="rescheduleModalSummary" class="modal-summary"></p>
+            <form id="rescheduleModalForm" class="modal-form" novalidate>
+                <div class="modal-grid-two">
+                    <div class="field-group">
+                        <label for="rescheduleTeacherSelect">Faculty Teacher</label>
+                        <select id="rescheduleTeacherSelect">
+                            <option value="Jayson Villafuerte">Jayson Villafuerte</option>
+                            <option value="Kar-el Paulino">Kar-el Paulino</option>
+                            <option value="Jerome Ocampo">Jerome Ocampo</option>
+                        </select>
+                    </div>
+                    <div class="field-group">
+                        <label for="rescheduleDateInput">New Date</label>
+                        <input type="date" id="rescheduleDateInput" required>
+                    </div>
+                </div>
+
+                <div class="field-group">
+                    <label>New Time Slot</label>
+                    <div id="rescheduleSlotsGrid" class="slots-grid admin-slots-grid"></div>
+                </div>
+
+                <div class="field-group">
+                    <label for="rescheduleNoteInput">Reschedule Note (optional)</label>
+                    <input type="text" id="rescheduleNoteInput" placeholder="e.g., Moved due to department meeting" maxlength="200">
+                </div>
+
+                <p id="rescheduleModalError" class="auth-error hidden" role="alert"></p>
+
+                <div class="modal-actions">
+                    <button type="button" id="cancelRescheduleModalBtn" class="btn-sti-secondary">Cancel</button>
+                    <button type="submit" id="confirmRescheduleBtn" class="btn-sti-gold">Save New Schedule</button>
+                </div>
+            </form>
+        </div>
     </div>
 
     <script src="app.js"></script>
